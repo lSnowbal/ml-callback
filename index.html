@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6310">
+<link rel="stylesheet" href="style.css?v=6350">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -42,6 +42,7 @@
       <button class="nav-btn active" data-screen="dashboard"><span class="nav-icon">⊞</span><span>Dashboard</span></button>
       <button class="nav-btn" data-screen="produtos"><span class="nav-icon">▦</span><span>Produtos</span></button>
       <button class="nav-btn" data-screen="catalogo"><span class="nav-icon">🏷</span><span>Catálogo</span></button>
+      <button class="nav-btn" data-screen="otimizador"><span class="nav-icon">🎯</span><span>Otimizador</span></button>
       <button class="nav-btn" data-screen="criar"><span class="nav-icon">➕</span><span>Criar Anúncio</span></button>
       <button class="nav-btn" data-screen="mensagens"><span class="nav-icon">✉</span><span>Mensagens</span></button>
       <button class="nav-btn" data-screen="pedidos"><span class="nav-icon">⊙</span><span>Pedidos</span></button>
@@ -50,7 +51,7 @@
       <button class="nav-btn" data-screen="falhas"><span class="nav-icon">⚠</span><span>Falhas</span></button>
       <button class="nav-btn" data-screen="estatisticas"><span class="nav-icon">📊</span><span>Estatísticas</span></button>
       <button class="nav-btn" data-screen="chaves"><span class="nav-icon">🔑</span><span>Chaves</span></button>
-      <button class="nav-btn" data-screen="clonar"><span class="nav-icon">📋</span><span>Clonar</span></button>
+      <button class="nav-btn" data-screen="clonar"><span class="nav-icon">📋</span><span>Clonagem</span></button>
       <button class="nav-btn" data-screen="broadcast"><span class="nav-icon">📢</span><span>Broadcast</span></button>
       <button class="nav-btn" data-screen="teste"><span class="nav-icon">🧪</span><span>Modo Teste</span></button>
       <button class="nav-btn" data-screen="logs"><span class="nav-icon">📜</span><span>Logs</span></button>
@@ -202,6 +203,26 @@
       </div>
     </section>
 
+    <section class="screen hidden" data-screen="otimizador">
+      <div class="screen-head">
+        <h1>Otimizador</h1>
+        <p class="muted">O que fazer para lucrar mais sem prejudicar a conta. O critério é o lucro do mês — não ganhar tudo nem faturar mais. Nesta fase ele só sugere: nada muda sem o seu clique.</p>
+      </div>
+      <div class="block opt-bar">
+        <div class="opt-bar-row">
+          <button class="btn green" id="btn-opt-run">🔍 Analisar a conta</button>
+          <span class="muted small" id="opt-when"></span>
+        </div>
+        <div id="opt-progress" class="opt-progress hidden"><div class="opt-progress-fill" id="opt-progress-fill"></div></div>
+        <div class="muted small" id="opt-status"></div>
+      </div>
+      <div id="opt-kpis" class="an-kpis"></div>
+      <div class="block">
+        <div class="an-seg opt-tabs" id="opt-tabs" role="tablist" aria-label="Partes da análise"></div>
+        <div id="opt-body" class="opt-body"></div>
+      </div>
+    </section>
+
     <section class="screen hidden" data-screen="criar" id="cr-root">
       <div class="screen-head">
         <h1>Criar Anúncio</h1>
@@ -238,10 +259,23 @@
         <div id="cr-up-note" class="muted small hidden" style="margin-top:6px">Sua conta usa o modelo "Produtos do vendedor" do Mercado Livre: o título é enviado como nome do produto (family_name) — o sistema cuida disso.</div>
       </div>
 
+      <div class="block hidden cr-ai-block" id="cr-ai-block">
+        <div class="block-head"><h2>✨ Preencher com IA</h2><span class="muted small" id="cr-ai-prov"></span></div>
+        <p class="muted small">Procura o produto no catálogo do Mercado Livre, na página que você colar (site do fabricante, loja oficial) e na web, e preenche a ficha técnica, o título, a descrição e as fotos. Verde = veio de fonte oficial; amarelo = a IA deduziu, confira. Código de barras só entra se aparecer numa fonte. Cada campo também tem o seu ✨.</p>
+        <div class="cr-ai-row">
+          <input id="cr-ai-url" placeholder="🔗 Link da página do produto (opcional) — site do fabricante, loja oficial…" aria-label="Link da página do produto">
+          <input id="cr-ai-gtin" placeholder="Código de barras" inputmode="numeric" maxlength="14" aria-label="Código de barras">
+          <button class="btn green" id="btn-cr-ai-all" type="button">✨ Preencher tudo com IA</button>
+        </div>
+        <div id="cr-ai-status" class="small"></div>
+        <div id="cr-ai-cands" class="cr-ai-cands"></div>
+        <div id="cr-ai-summary" class="small cr-ai-summary"></div>
+      </div>
+
       <div class="block hidden" id="cr-form">
         <div class="block-head"><h2>2. Dados do anúncio</h2><span class="muted small" id="cr-draft-status"></span></div>
         <div class="form-grid">
-          <label>Título principal <span class="muted small" id="cr-title-count">0/60</span>
+          <label>Título principal <span class="muted small" id="cr-title-count">0/60</span> <button class="cr-ai-one" type="button" id="btn-cr-ai-title1" title="Sugerir o título com IA">✨</button>
             <input id="cr-title" maxlength="60" placeholder="Produto + marca + modelo + principal característica">
           </label>
           <div class="cr-vars">
@@ -271,6 +305,7 @@
             </div>
           </div>
           <div id="cr-fees" class="cr-fees-notes muted small"></div>
+          <div id="cr-price-hint" class="small cr-price-hint"></div>
           <div id="cr-batch-count" class="small cr-batch-count"></div>
           <div class="cr-row3">
             <label>Estoque (em cada anúncio)<input id="cr-qty" type="number" min="1" value="1"></label>
@@ -298,8 +333,10 @@
         <div class="toolbar" style="margin-top:10px">
           <button class="btn dark" id="btn-cr-addphoto">+ Adicionar fotos</button>
           <button class="btn ghost sm" id="btn-cr-photo-url">🔗 Usar URL</button>
+          <button class="btn ghost sm" id="btn-cr-photo-find" type="button">🔎 Buscar fotos do produto</button>
           <input type="file" id="cr-photo-file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
+        <div id="cr-photo-finder" class="cr-pf hidden"></div>
       </div>
 
       <div class="block hidden" id="cr-attrs-block">
@@ -691,12 +728,43 @@
 
     <section class="screen hidden" data-screen="clonar">
       <div class="screen-head">
-        <h1>Clonar Anúncios</h1>
-        <p class="muted">Copie anúncios da conta ativa para outra conta salva</p>
+        <h1>Clonagem de Anúncios</h1>
+        <p class="muted">Clone um anúncio pelo link do Mercado Livre ou copie anúncios entre as suas contas — escolhendo Clássico, Premium ou os dois, cada um com o seu preço</p>
       </div>
-      <div class="block">
-        <div class="block-head"><h2>Clonar Anúncios entre Contas</h2></div>
-        <p class="muted small">Copia anúncios da conta ativa para outra conta salva. Os anúncios são criados <strong>pausados</strong> por padrão na conta destino, para você revisar antes de publicar.</p>
+      <div class="cat-tabs">
+        <div class="an-seg" role="group" aria-label="Clonagem">
+          <button class="an-seg-btn active" data-clone-tab="link">🔗 Por link do Mercado Livre</button>
+          <button class="an-seg-btn" data-clone-tab="accounts">🔁 Entre as suas contas</button>
+        </div>
+      </div>
+
+      <div class="block" id="clonel">
+        <div class="block-head"><h2>Clonar pelo link</h2></div>
+        <p class="muted small">Cole o link de um anúncio ou de uma página de produto do Mercado Livre — um por linha. Para cada um, escolha <strong>Clássico</strong>, <strong>Premium</strong> ou <strong>os dois</strong> e o preço de cada; o painel mostra quanto sobra em cada preço e sugere o preço adaptado (o que deixa a mesma sobra no outro tipo).</p>
+        <div class="msg-vars clonel-rules">
+          <div class="muted small"><strong>O que dá para clonar:</strong> anúncios seus (desta conta ou de outra conta salva) são copiados inteiros. Produtos de catálogo — e anúncios de outros vendedores que estão no catálogo — viram um anúncio seu <strong>no catálogo</strong>, com título, fotos e ficha técnica do próprio catálogo do Mercado Livre. Anúncios de outros vendedores fora do catálogo não são copiados inteiros: as fotos e a descrição são deles. Esses seguem para o <strong>Criar Anúncio</strong>, que copia a ficha técnica, e você coloca as suas fotos.</div>
+        </div>
+        <div class="clonel-add">
+          <textarea id="clonel-input" rows="3" placeholder="https://produto.mercadolivre.com.br/MLB-1234567890-...&#10;https://www.mercadolivre.com.br/.../p/MLB12345678"></textarea>
+          <button class="btn dark" id="btn-clonel-add">➕ Adicionar</button>
+        </div>
+        <div id="clonel-list" class="clonel-list"></div>
+        <div class="clonel-opts">
+          <label>Conta destino<select id="clonel-target"></select></label>
+          <label>Criar como<select id="clonel-mode"><option value="paused">Pausado (recomendado)</option><option value="active">Ativo</option></select></label>
+          <label>Garantia nos anúncios de catálogo<select id="clonel-warranty">
+            <option value="seller">Garantia do vendedor — 90 dias</option>
+            <option value="factory">Garantia de fábrica — 12 meses</option>
+            <option value="none">Sem garantia</option>
+          </select></label>
+          <button class="btn green" id="btn-clonel-start">📋 Clonar</button>
+        </div>
+        <p class="muted small" style="margin-top:8px">Os anúncios são criados 1 por minuto, em segundo plano — pode fechar o painel.</p>
+      </div>
+
+      <div class="block hidden" id="clonea">
+        <div class="block-head"><h2>Clonar anúncios entre as suas contas</h2></div>
+        <p class="muted small">Copia anúncios da conta ativa para outra conta salva. Os anúncios são criados <strong>pausados</strong> por padrão na conta destino, para você revisar antes de publicar. Em cada anúncio marcado dá para escolher Clássico, Premium ou os dois, com o preço de cada.</p>
         <div class="msg-vars" style="margin-top:10px;border-left:3px solid var(--warning)">
           <div class="muted small">⚠ <strong>Atenção:</strong> o Mercado Livre pode penalizar anúncios duplicados ou vincular contas que vendem catálogo idêntico. Use com contas legítimas e revise/edite os anúncios clonados antes de ativar.</div>
         </div>
@@ -715,9 +783,8 @@
           <button class="btn dark" id="btn-clone-start">📋 Clonar selecionados</button>
         </div>
         <div id="clone-prod-list" class="msg-prod-list scroll-list" style="margin-top:8px"></div>
-        <div id="clone-progress" style="margin-top:14px"></div>
       </div>
-
+      <div id="clone-progress" class="block hidden"></div>
     </section>
 
     <section class="screen hidden" data-screen="broadcast">
@@ -986,6 +1053,33 @@
         </div>
       </div>
 
+      <!-- Web search for the listing assistant (v6.35) -->
+      <div class="block" id="search-block">
+        <div class="block-head"><h2>Busca na web (fotos e códigos de barras)</h2></div>
+        <p class="muted small">Opcional. O assistente do Criar Anúncio já usa o catálogo do Mercado Livre e a página que você colar. Com uma chave de busca ele também procura fotos no Google Imagens e o código de barras na web. A busca envia só o nome do produto.</p>
+        <ol class="muted small" style="margin:10px 0 0 18px;line-height:1.7">
+          <li>Crie uma conta em <a href="https://serper.dev" target="_blank" rel="noopener">serper.dev</a> (2.500 buscas grátis, sem cartão) e copie a <em>API key</em>. Cada "Preencher tudo" usa de 1 a 3 buscas.</li>
+          <li>Cole abaixo, clique em <strong>Salvar</strong> e depois em <strong>Testar</strong>.</li>
+        </ol>
+        <div class="form-grid" style="margin-top:10px">
+          <label class="muted small">Serviço
+            <select id="search-provider" style="display:block;width:100%;margin-top:4px">
+              <option value="serper">Serper — resultados do Google</option>
+              <option value="brave">Brave Search</option>
+            </select>
+          </label>
+          <label class="muted small">Chave da busca
+            <input type="password" id="search-key" placeholder="deixe em branco para manter a atual" style="display:block;width:100%;margin-top:4px" autocomplete="off">
+          </label>
+        </div>
+        <div class="muted small" id="search-status" style="margin-top:6px"></div>
+        <div class="toolbar" style="margin-top:10px">
+          <button class="btn green" id="btn-search-save">Salvar</button>
+          <button class="btn dark" id="btn-search-test">🧪 Testar</button>
+          <button class="btn ghost" id="btn-search-del">Remover chave</button>
+        </div>
+      </div>
+
       <!-- Receipt -->
       <div class="block" id="rc-block">
         <div class="block-head"><h2>Recibo de venda (PDF)</h2></div>
@@ -1045,12 +1139,13 @@
       <!-- Catalog -->
       <div class="block" id="cat-block">
         <div class="block-head"><h2>Catálogo — preço para ganhar</h2></div>
-        <p class="muted small">Nos anúncios de catálogo, o Mercado Livre informa quem está em 1º lugar e o preço que faria você ganhar. Veja em <strong>Produtos</strong> (filtro "Catálogo") e defina em cada anúncio o seu <strong>preço mínimo</strong>. O ajuste automático só baixa o preço até o necessário para ganhar — nunca abaixo do mínimo.</p>
+        <p class="muted small">Nos anúncios de catálogo, o Mercado Livre informa quem está em 1º lugar e o preço que faria você ganhar. Veja na tela <strong>Catálogo</strong> e defina em cada anúncio o seu <strong>preço mínimo</strong>. O ajuste automático só muda o preço quando o preço para ganhar (calculado pelo Mercado Livre para aquele anúncio, já considerando se ele é Clássico ou Premium) fica igual ou acima do mínimo — aí vai direto para esse valor. Se ficar abaixo do mínimo, nada muda e você recebe o aviso. Ele também não briga com outro anúncio seu no mesmo catálogo.</p>
         <label class="switch-row"><input type="checkbox" id="cat-alert"><span><strong>Avisar no Telegram</strong> quando perder o 1º lugar (com botão para aplicar o preço)</span></label>
         <label class="switch-row"><input type="checkbox" id="cat-auto"><span><strong>Ajustar o preço sozinho</strong> — só nos anúncios com preço mínimo e "automático" ligados</span></label>
         <div class="form-grid cat-grid" style="margin-top:8px">
           <label>Intervalo mínimo entre ajustes do mesmo anúncio (minutos)<input type="number" id="cat-cooldown" min="10" max="1440"></label>
           <label>Queda máxima por ajuste (%) — acima disso, pergunta no Telegram<input type="number" id="cat-maxdrop" min="1" max="50" step="0.5"></label>
+          <label>Imposto sobre a venda (%) — opcional, só para mostrar o lucro na tela Catálogo<input type="number" id="cat-tax" min="0" max="50" step="0.1" placeholder="Ex.: 6"></label>
         </div>
         <div class="toolbar" style="margin-top:10px"><button class="btn green" id="btn-cat-save">Salvar catálogo</button></div>
         <div class="muted small">Para os avisos chegarem na hora, na sua aplicação do Mercado Livre (DevCenter → Notificações) marque os tópicos <code>questions</code> e <code>catalog_item_competition_status</code>. Sem isso, o sistema confere sozinho 2× por hora.</div>
@@ -1174,6 +1269,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6310"></script>
+<script src="app.js?v=6350"></script>
 </body>
 </html>

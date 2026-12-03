@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.31';
+  const PANEL_VERSION = '6.35';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -189,6 +189,8 @@
     safe('wireBroadcastHandlers', wireBroadcastHandlers);
     safe('wireCreateHandlers', wireCreateHandlers);
     safe('wireAnalyticsHandlers', wireAnalyticsHandlers);
+    safe('wireOptimizerHandlers', wireOptimizerHandlers);
+    safe('wireSearchHandlers', wireSearchHandlers);
     safe('refresh', refresh);
     safe('startPolling', startPolling);
     safe('accent', () => {
@@ -244,6 +246,7 @@
       if (name === 'chaves') initKeysScreen();
       if (name === 'criar') initCreate();
       if (name === 'catalogo') initCatalogScreen();
+      if (name === 'otimizador') initOptimizer();
     } catch (e) { console.error(`[switchScreen ${name}]`, e); }
   }
 
@@ -1477,6 +1480,7 @@
     loadTelegram();
     loadReceipt();
     loadCatalogCfg();
+    loadSearchCfg();
     loadAbout();
     const ru = $('oauth-ru');
     if (ru && !ru.value) ru.value = localStorage.getItem('mlas_oauth_ru') || defaultRedirectUri();
@@ -1488,13 +1492,25 @@
     return (location.origin + location.pathname).replace(/\/(index\.html)?$/, '');
   }
 
-  // ─── Clone listings between accounts ────────────────────────────
+  // ─── Clonagem: por link do Mercado Livre e entre as suas contas (v6.34) ───
   state.cloneSelected = new Set();
+  state.cloneOpts = {};   // accounts tab: type and prices per listing
+  state.cloneLinks = [];  // link tab: one row per link
+  state.cloneSeq = 0;
+  state.cloneTabName = 'link';
+  const LT_OF = { gold_special: 'Clássico', gold_pro: 'Premium' };
+
+  function cloneTab(name) {
+    state.cloneTabName = name === 'accounts' ? 'accounts' : 'link';
+    $$('[data-clone-tab]').forEach(b => b.classList.toggle('active', b.dataset.cloneTab === state.cloneTabName));
+    $('clonel')?.classList.toggle('hidden', state.cloneTabName !== 'link');
+    $('clonea')?.classList.toggle('hidden', state.cloneTabName !== 'accounts');
+  }
 
   async function initCloneSection() {
-    // Populate target account dropdown
+    cloneTab(state.cloneTabName);
     try {
-      const accounts = await api('/api/accounts');
+      const accounts = await api('/api/accounts') || [];
       const sel = $('clone-target');
       if (sel) {
         const others = accounts.filter(a => !a.active);
@@ -1502,20 +1518,266 @@
           ? others.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.seller_id)})</option>`).join('')
           : '<option value="">Nenhuma outra conta salva</option>';
       }
+      const tl = $('clonel-target');
+      if (tl) {
+        const keep = tl.value;
+        const act = accounts.find(a => a.active);
+        tl.innerHTML = '';
+        tl.appendChild(el('option', { value: '' }, act ? `Esta conta — ${act.name}` : 'Esta conta (a ativa)'));
+        accounts.filter(a => !a.active).forEach(a => tl.appendChild(el('option', { value: a.id }, `${a.name} (${a.seller_id})`)));
+        if (keep && [...tl.options].some(o => o.value === keep)) tl.value = keep;
+      }
     } catch (e) { /* silent */ }
     // Load products of active account
     if (!state.products.length) {
       try { state.products = await api('/api/products'); } catch (e) {}
     }
     renderCloneProducts();
+    renderCloneLinks();
     // resume showing a job that is still running (it runs on the server)
     try {
       const jobs = await api('/api/listings/clone/status');
       const running = (jobs || []).find(j => j.status === 'in_progress') || (jobs || [])[0];
-      if (running && !state.cloneJobId) { state.cloneJobId = running.id; pollCloneStatus(); }
+      if (running && !state.cloneJobId) state.cloneJobId = running.id;
+      if (state.cloneJobId) pollCloneStatus();
     } catch { /* silent */ }
   }
 
+  // ── type and price of a clone: Clássico, Premium or both, each with its own price ──
+  // econ = { fees: {hi, lo}, ship: {gold_special, gold_pro} } from Mercado Livre.
+  // From R$ 79 the seller pays the shipping (free shipping is mandatory).
+  const cloneShip = (econ, t, price) => price >= 79 ? (econ?.ship?.[t] ?? null) : 0;
+  function cloneNetOf(econ, t, price) {
+    const n = catNet(price, t, econ?.fees, cloneShip(econ, t, price));
+    return n ? { ...n, left: n.net ?? n.gross } : null;
+  }
+  // the price of type t that leaves `left` per sale (rounded up to the cent)
+  function cloneAdapt(econ, t, left) {
+    const fees = econ?.fees;
+    if (!fees || !(left > 0)) return null;
+    for (const hi of [true, false]) {
+      const band = hi ? fees.hi : fees.lo, r = (band || fees.hi || fees.lo)?.[t];
+      if (!r || r.pct >= 100) continue;
+      const ship = hi ? (econ.ship?.[t] ?? 0) : 0;
+      const p = Math.ceil((left + (band ? r.fixed : 0) + ship) / (1 - r.pct / 100) * 100) / 100;
+      if (hi ? p >= 79 : p < 79) return p;
+    }
+    return null;
+  }
+  // m = { lt, prices:{}, manual:{}, from:{}, base:{type, price}, econ, allowSame }
+  // from[t]: what an automatic price mirrors — 'base' (the original listing) or the other type
+  const cloneBaseType = m => m.base.type === 'gold_pro' ? 'gold_pro' : 'gold_special';
+  function cloneSuggest(m, t) {
+    m.from = m.from || {};
+    if (t === cloneBaseType(m)) { m.prices[t] = m.base.price; m.from[t] = null; return; }
+    m.prices[t] = cloneAdapt(m.econ, t, cloneNetOf(m.econ, cloneBaseType(m), m.base.price)?.left) || m.base.price;
+    m.from[t] = 'base';
+  }
+  function cloneDefaults(m) {
+    ['gold_special', 'gold_pro'].forEach(t => { if (!m.manual[t]) cloneSuggest(m, t); });
+  }
+  const cloneTypes = m => m.lt === 'both' ? ['gold_special', 'gold_pro'] : m.lt === 'gold_special' || m.lt === 'gold_pro' ? [m.lt] : [];
+  function clonePriceBlock(m, onChange, loadEcon) {
+    const box = el('div', { class: 'clone-price' });
+    const opts = [...(m.allowSame ? [['same', 'Igual ao original']] : []), ['gold_special', 'Só Clássico'], ['gold_pro', 'Só Premium'], ['both', 'Clássico e Premium (2 anúncios)']];
+    const sel = el('select', { class: 'clone-lt' }, ...opts.map(([v, t]) => el('option', { value: v }, t)));
+    sel.value = m.lt;
+    box.appendChild(el('label', { class: 'clone-field' }, el('span', {}, 'Tipo'), sel));
+    const fields = el('div', { class: 'clone-prices' });
+    box.appendChild(fields);
+    const inputs = {}, outs = {};
+    const text = t => {
+      const price = Number(m.prices[t]) || 0;
+      if (!(price > 0)) return 'Digite o preço.';
+      const n = cloneNetOf(m.econ, t, price);
+      if (!n) return 'Não consegui a tarifa do Mercado Livre agora.';
+      const parts = [`sobra ~${catBrl(n.left)}${n.net == null ? ' antes do frete' : ''} por venda`, `tarifa ${catBrl(n.fee)}${n.ship ? ` + frete ${catBrl(n.ship)}` : ''}`];
+      const from = (m.from || {})[t];
+      if (!m.manual[t] && from) parts.push(`adaptado: deixa a mesma sobra ${from === 'base' ? 'do anúncio original' : `do ${LT_OF[from]}`}`);
+      return parts.join(' · ');
+    };
+    const refresh = () => cloneTypes(m).forEach(t => {
+      if (outs[t]) outs[t].textContent = text(t);
+      if (inputs[t] && document.activeElement !== inputs[t]) inputs[t].value = m.prices[t] ? String(m.prices[t]) : '';
+    });
+    const draw = () => {
+      fields.innerHTML = '';
+      Object.keys(inputs).forEach(k => { delete inputs[k]; delete outs[k]; });
+      if (m.lt === 'same') { fields.appendChild(el('div', { class: 'muted small' }, 'Mesmo tipo e mesmo preço do anúncio original.')); return; }
+      cloneTypes(m).forEach(t => {
+        const other = t === 'gold_special' ? 'gold_pro' : 'gold_special';
+        const input = el('input', { type: 'number', min: '0', step: '0.01', 'data-lt': t });
+        input.value = m.prices[t] ? String(m.prices[t]) : '';
+        input.addEventListener('input', () => {
+          m.prices[t] = Math.round((Number(String(input.value).replace(',', '.')) || 0) * 100) / 100;
+          m.manual[t] = true;
+          // the original's type leads: the other type follows it, leaving the same per sale (until you edit that one)
+          if (t === cloneBaseType(m) && cloneTypes(m).includes(other) && !m.manual[other]) {
+            const a = cloneAdapt(m.econ, other, cloneNetOf(m.econ, t, m.prices[t])?.left);
+            if (a) { m.prices[other] = a; m.from = m.from || {}; m.from[other] = t; }
+          }
+          refresh(); if (onChange) onChange();
+        });
+        const adapt = el('button', { class: 'btn ghost sm', type: 'button', title: 'Voltar ao preço sugerido (a mesma sobra do original)' }, '↺ sugerido');
+        adapt.onclick = () => { m.manual[t] = false; cloneSuggest(m, t); refresh(); if (onChange) onChange(); };
+        inputs[t] = input; outs[t] = el('div', { class: 'muted small clone-net' });
+        fields.appendChild(el('div', { class: 'clone-pfield' }, el('label', { class: 'clone-field' }, el('span', {}, `Preço ${LT_OF[t]} (R$)`), input), adapt, outs[t]));
+      });
+      refresh();
+    };
+    sel.onchange = async () => {
+      m.lt = sel.value;
+      if (m.lt !== 'same' && !m.econ && loadEcon) { fields.innerHTML = ''; fields.appendChild(el('div', { class: 'muted small' }, 'Consultando a tarifa…')); await loadEcon(); }
+      cloneDefaults(m); draw(); if (onChange) onChange();
+    };
+    draw();
+    return box;
+  }
+
+  // ── by link ──
+  async function cloneAddLinks() {
+    const ta = $('clonel-input');
+    const lines = String(ta?.value || '').split(/\s+/).map(x => x.trim()).filter(x => /MLB/i.test(x)).slice(0, 15);
+    if (!lines.length) { toast('Cole pelo menos um link do Mercado Livre (com MLB…)', 'warn'); return; }
+    ta.value = '';
+    const rows = lines.map(input => ({ key: `l${++state.cloneSeq}`, input, status: 'loading', info: null, model: null, qty: 1 }));
+    state.cloneLinks.push(...rows);
+    renderCloneLinks();
+    for (const row of rows) await cloneInspectRow(row, row.input); // one at a time: Mercado Livre limits
+  }
+  async function cloneInspectRow(row, q) {
+    row.status = 'loading'; row.input = q; renderCloneRow(row);
+    try {
+      const info = await api(`/api/clone/inspect?q=${encodeURIComponent(q)}`);
+      row.info = info; row.error = '';
+      row.status = info.can_clone ? 'ready' : 'blocked';
+      if (info.can_clone) {
+        const bt = info.source_type === 'gold_pro' ? 'gold_pro' : 'gold_special';
+        row.model = { lt: bt, prices: {}, manual: {}, from: {}, base: { type: bt, price: Number(info.price) || 0 }, econ: { fees: info.fees, ship: info.ship }, allowSame: false };
+        cloneDefaults(row.model);
+        row.qty = (info.kind === 'own' || info.kind === 'acct') && info.stock > 0 ? info.stock : 1;
+      }
+    } catch (e) { row.status = 'error'; row.error = e.message; row.info = null; }
+    renderCloneRow(row);
+  }
+  function renderCloneLinks() {
+    const box = $('clonel-list');
+    if (!box) return;
+    box.innerHTML = '';
+    state.cloneLinks.forEach(row => box.appendChild(cloneLinkCard(row)));
+    updateCloneCount();
+  }
+  function renderCloneRow(row) {
+    const old = document.querySelector(`#clonel-list .clonel-card[data-key="${row.key}"]`);
+    if (old) old.replaceWith(cloneLinkCard(row)); else renderCloneLinks();
+    updateCloneCount();
+  }
+  function cloneLinkCard(row) {
+    const info = row.info || {};
+    const card = el('div', { class: `clonel-card ${row.status}`, 'data-key': row.key });
+    const head = el('div', { class: 'clonel-head' });
+    if (/^https:\/\//.test(info.thumbnail || '')) head.appendChild(el('img', { src: info.thumbnail, alt: '', class: 'clonel-img', loading: 'lazy' }));
+    const kind = { own: ['Seu anúncio', 'ok'], acct: [`Sua conta ${info.account_name || ''}`.trim(), 'ok'], catalog: ['Catálogo do Mercado Livre', 'prem'],
+      family: ['Escolha a variação', 'warn'], foreign: ['Outro vendedor, fora do catálogo', 'warn'] }[info.kind];
+    const facts = [info.item_id || info.product_id || '',
+      info.price ? `${info.kind === 'catalog' && !info.source_item ? 'referência' : 'preço do original'} ${catBrl(info.price)}${LT_OF[info.source_type] ? ` (${LT_OF[info.source_type]})` : ''}` : '',
+      info.winner_price ? `1º lugar ${catBrl(info.winner_price)}` : '', info.stock != null ? `estoque ${info.stock}` : ''].filter(Boolean).join(' · ');
+    head.appendChild(el('div', { class: 'clonel-title' }, el('div', { class: 'q-item' }, info.title || row.input),
+      el('div', { class: 'muted small clonel-sub' }, kind ? el('span', { class: `cat-chip ${kind[1]}` }, kind[0]) : '', facts ? ` ${facts}` : '')));
+    head.appendChild(el('button', { class: 'btn ghost sm clonel-x', title: 'Tirar da lista', type: 'button',
+      onclick: () => { state.cloneLinks = state.cloneLinks.filter(x => x !== row); renderCloneLinks(); } }, '✕'));
+    card.appendChild(head);
+    if (row.status === 'loading') { card.appendChild(el('div', { class: 'muted small' }, 'Consultando o Mercado Livre…')); return card; }
+    if (row.status === 'error') {
+      card.appendChild(el('div', { class: 'cr-warn err' }, row.error || 'Não consegui ler esse link.'));
+      card.appendChild(el('button', { class: 'btn ghost sm', type: 'button', onclick: () => cloneInspectRow(row, row.input) }, '↻ Tentar de novo'));
+      return card;
+    }
+    if (info.note) card.appendChild(el('div', { class: 'muted small clonel-note' }, info.note));
+    if (info.error) card.appendChild(el('div', { class: 'cr-warn' }, info.error));
+    if (info.kind === 'family') {
+      const sel = el('select', {}, ...(info.children || []).map(c => el('option', { value: c.id }, c.name)));
+      card.appendChild(el('div', { class: 'clonel-family' }, sel,
+        el('button', { class: 'btn dark sm', type: 'button', onclick: () => cloneInspectRow(row, `https://www.mercadolivre.com.br/p/${sel.value}`) }, 'Usar esta variação')));
+      return card;
+    }
+    if (info.kind === 'foreign') {
+      card.appendChild(el('button', { class: 'btn dark sm', type: 'button', onclick: () => cloneToCreate(info.item_id) }, '➕ Continuar no Criar Anúncio'));
+      return card;
+    }
+    if (!info.can_clone || !row.model) return card;
+    const ctrl = el('div', { class: 'clonel-ctrl' });
+    ctrl.appendChild(clonePriceBlock(row.model, updateCloneCount));
+    const qty = el('input', { type: 'number', min: '1', step: '1', value: String(row.qty || 1), class: 'clonel-qty' });
+    qty.addEventListener('input', () => { row.qty = Math.max(1, parseInt(qty.value) || 1); });
+    ctrl.appendChild(el('label', { class: 'clone-field clonel-qty-field' }, el('span', {}, 'Estoque'), qty));
+    card.appendChild(ctrl);
+    return card;
+  }
+  // another seller's listing outside the catalog: Criar Anúncio copies its technical sheet
+  async function cloneToCreate(itemId) {
+    switchScreen('criar');
+    crSetMode('copy');
+    const inp = $('cr-copy-url'); if (inp) inp.value = itemId;
+    await crLoadTemplate(itemId);
+  }
+  function cloneLinkEntries() {
+    const entries = [], problems = [];
+    for (const row of state.cloneLinks) {
+      const i = row.info, m = row.model;
+      if (row.status !== 'ready' || !i?.can_clone || !m) continue;
+      for (const t of cloneTypes(m)) {
+        const price = Number(m.prices[t]) || 0;
+        if (!(price > 0)) { problems.push(`${String(i.title).slice(0, 40)}: falta o preço ${LT_OF[t]}`); continue; }
+        entries.push({ kind: i.kind, item_id: i.item_id || '', product_id: i.product_id || '', account_id: i.account_id || '', category_id: i.category_id || '',
+          lt: t, price, qty: row.qty || 1, title: i.title || '' });
+      }
+    }
+    return { entries, problems };
+  }
+  function updateCloneCount() {
+    const b = $('btn-clonel-start');
+    if (!b) return;
+    const n = cloneLinkEntries().entries.length;
+    b.textContent = n ? `📋 Clonar ${n} anúncio(s)` : '📋 Clonar';
+    b.disabled = !n;
+  }
+  async function startLinkClone() {
+    const { entries, problems } = cloneLinkEntries();
+    if (problems.length) { toast(problems[0], 'warn', 6000); return; }
+    if (!entries.length) { toast('Adicione um link que dê para clonar', 'warn'); return; }
+    const target = $('clonel-target')?.value || '', mode = $('clonel-mode')?.value || 'paused';
+    const tname = $('clonel-target')?.selectedOptions?.[0]?.textContent || 'esta conta';
+    const body = el('div', { class: 'clone-confirm' },
+      el('p', {}, `Vai criar ${entries.length} anúncio(s) em ${tname}, ${mode === 'active' ? 'ATIVOS' : 'pausados'} — 1 por minuto, em segundo plano:`),
+      el('ul', {}, ...entries.slice(0, 12).map(e => el('li', {}, `${String(e.title).slice(0, 60)} — ${LT_OF[e.lt]} ${catBrl(e.price)} · estoque ${e.qty}`))),
+      entries.length > 12 ? el('p', { class: 'muted small' }, `… e mais ${entries.length - 12}.`) : '');
+    if (!await confirmNode('Clonar anúncios', body, 'Clonar')) return;
+    try {
+      const r = await api('/api/clone/link', { method: 'POST', body: { entries, target_account_id: target, mode, warranty: { type: $('clonel-warranty')?.value || 'seller' } } });
+      state.cloneJobId = r.job_id;
+      state.cloneLinks = state.cloneLinks.filter(x => !(x.status === 'ready' && x.info?.can_clone));
+      renderCloneLinks();
+      toast('Clonagem na fila — o primeiro anúncio sai em até 1 minuto', 'ok', 5000);
+      pollCloneStatus();
+    } catch (e) { toast(e.message, 'err', 7000); }
+  }
+
+  // ── between your accounts ──
+  function cloneAcctOpts(p) {
+    const o = state.cloneOpts[p.id] || (state.cloneOpts[p.id] = { lt: 'same', prices: {}, manual: {}, from: {}, econ: null, allowSame: true,
+      base: { type: p.listing_type_id === 'gold_pro' ? 'gold_pro' : 'gold_special', price: Number(p.price) || 0 } });
+    const loadEcon = async () => {
+      try {
+        const c = await catCostsFor(p.id);
+        const other = c.listing_type === 'gold_pro' ? 'gold_special' : 'gold_pro';
+        o.econ = { fees: c.fees, ship: { [c.listing_type === 'gold_pro' ? 'gold_pro' : 'gold_special']: c.ship, [other]: c.ship_other } };
+        if (c.current_price > 0) o.base.price = c.current_price;
+        if (c.listing_type) o.base.type = c.listing_type === 'gold_pro' ? 'gold_pro' : 'gold_special';
+      } catch (e) { o.econ = { fees: null, ship: {} }; toast(`Não consegui a tarifa de ${p.id}: ${e.message}`, 'warn'); }
+    };
+    return el('div', { class: 'clone-opts', 'data-for': p.id }, clonePriceBlock(o, null, loadEcon));
+  }
   function renderCloneProducts() {
     const cont = $('clone-prod-list');
     if (!cont) return;
@@ -1536,13 +1798,18 @@
         e.stopPropagation();
         if (cb.checked) state.cloneSelected.add(p.id); else state.cloneSelected.delete(p.id);
         row.classList.toggle('selected', cb.checked);
+        // the type and price options show under the marked listings
+        const next = row.nextElementSibling;
+        if (cb.checked && !(next && next.classList.contains('clone-opts'))) row.after(cloneAcctOpts(p));
+        if (!cb.checked && next && next.classList.contains('clone-opts')) next.remove();
       };
       const info = el('div', { class: 'msg-prod-info' });
       info.appendChild(el('div', { class: 'msg-prod-title' }, p.title || p.id));
-      info.appendChild(el('div', { class: 'msg-prod-meta' }, el('span', {}, p.id)));
+      info.appendChild(el('div', { class: 'msg-prod-meta' }, el('span', {}, `${p.id}${LT_OF[p.listing_type_id] ? ` · ${LT_OF[p.listing_type_id]}` : ''}${p.price ? ` · ${catBrl(p.price)}` : ''}`)));
       row.addEventListener('click', e => { if (e.target !== cb) cb.click(); });
       row.append(cb, el('span', {}), info);
       cont.appendChild(row);
+      if (sel) cont.appendChild(cloneAcctOpts(p));
     });
   }
 
@@ -1552,12 +1819,22 @@
     const ids = Array.from(state.cloneSelected);
     if (!ids.length) { toast('Selecione ao menos 1 anúncio', 'warn'); return; }
     const mode = $('clone-mode')?.value || 'paused';
+    // per listing: Clássico, Premium or both, each with its own price
+    const overrides = {};
+    for (const id of ids) {
+      const o = state.cloneOpts[id];
+      if (!o || o.lt === 'same') continue;
+      const types = cloneTypes(o).map(t => ({ lt: t, price: Number(o.prices[t]) || 0 }));
+      if (types.some(x => !(x.price > 0))) { toast(`Falta o preço em ${id}`, 'warn'); return; }
+      overrides[id] = { types };
+    }
+    const total = ids.reduce((n, id) => n + (overrides[id]?.types.length || 1), 0);
     if (!await confirm('Clonar anúncios',
-      `Vai clonar ${ids.length} anúncio(s) para a conta selecionada, criados como "${mode === 'active' ? 'ATIVO' : 'pausado'}".\n\nO sistema cria 1 anúncio por minuto em segundo plano (uns ${ids.length} min no total) — pode fechar o painel.\n\nLembre: o ML pode penalizar catálogo duplicado. Revise os anúncios clonados antes de divulgar.`,
+      `Vai criar ${total} anúncio(s) na conta selecionada, como "${mode === 'active' ? 'ATIVO' : 'pausado'}".\n\nO sistema cria 1 anúncio por minuto em segundo plano (uns ${total} min no total) — pode fechar o painel.\n\nLembre: o ML pode penalizar catálogo duplicado. Revise os anúncios clonados antes de divulgar.`,
       'Clonar', mode === 'active')) return;
     try {
       const r = await api('/api/listings/clone', { method: 'POST', body: {
-        item_ids: ids, target_account_id: targetId, mode
+        item_ids: ids, target_account_id: targetId, mode, overrides
       }});
       state.cloneJobId = r.job_id;
       toast('Clonagem na fila — o primeiro anúncio sai em até 1 minuto', 'ok', 5000);
@@ -1572,10 +1849,12 @@
       const job = await api(`/api/listings/clone/status?id=${encodeURIComponent(state.cloneJobId)}`);
       const cont = $('clone-progress');
       if (cont) {
+        cont.classList.remove('hidden');
         const pct = job.total ? Math.round((job.done + job.failed) / job.total * 100) : 0;
         const label = { done: '✓ Concluído', in_progress: '⏳ Clonando (1 por minuto)', cancelled: '⏹ Cancelado',
           error: '❌ Parado', paused_account: '⏸ Interrompido (a conta ativa mudou)' }[job.status] || job.status;
         cont.innerHTML = `
+          <div class="block-head"><h2>Clonagem ${job.kind === 'link' ? 'por link' : 'entre contas'} → ${esc(job.target_name || '')}</h2></div>
           <div class="info-grid">
             <div><span class="muted">Status:</span> <strong>${esc(label)}</strong></div>
             <div><span class="muted">Clonados:</span> <strong style="color:var(--accent)">${job.done}</strong>/${job.total}</div>
@@ -1593,14 +1872,15 @@
           const log = el('div', { class: 'log', style: 'margin-top:12px;max-height:220px' });
           job.details.slice(-30).reverse().forEach(d => {
             const icon = d.result === 'clonado' ? '✅' : '❌';
-            const line = el('div', { class: 'log-line' }, `${icon} ${String(d.title || d.item_id).slice(0, 45)}${d.new_id ? ' → ' + d.new_id + (d.status === 'paused' ? ' (pausado)' : '') : ''}${d.error ? ' — ' + d.error : ''}${d.warning ? ' ⚠ ' + d.warning : ''}`);
+            const what = d.lt ? ` (${LT_OF[d.lt] || d.lt}${d.price ? ` ${catBrl(d.price)}` : ''}${d.catalog ? ', catálogo' : ''})` : '';
+            const line = el('div', { class: 'log-line' }, `${icon} ${String(d.title || d.item_id).slice(0, 45)}${what}${d.new_id ? ' → ' + d.new_id + (d.status === 'paused' ? ' (pausado)' : '') : ''}${d.error ? ' — ' + d.error : ''}${d.warning ? ' ⚠ ' + d.warning : ''}`);
             log.appendChild(line);
           });
           cont.appendChild(log);
         }
       }
       if (job.status === 'in_progress') { if (state.currentScreen === 'clonar') state.cloneTimer = setTimeout(pollCloneStatus, 15000); }
-      else { state.cloneSelected.clear(); renderCloneProducts(); }
+      else { state.cloneSelected.clear(); state.cloneOpts = {}; renderCloneProducts(); }
     } catch (e) { /* silent */ }
   }
 
@@ -1908,6 +2188,10 @@
     on('btn-conv-load', 'click', loadConversion);
     on('btn-loadqueue', 'click', loadQueue);
     on('btn-clone-start', 'click', startClone);
+    $$('[data-clone-tab]').forEach(b => b.addEventListener('click', () => cloneTab(b.dataset.cloneTab)));
+    on('btn-clonel-add', 'click', cloneAddLinks);
+    on('btn-clonel-start', 'click', startLinkClone);
+    on('clonel-input', 'keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); cloneAddLinks(); } });
     on('clone-search', 'input', renderCloneProducts);
     on('btn-load-inbox', 'click', loadInbox);
     on('btn-q-load', 'click', loadQuestions);
@@ -2566,12 +2850,14 @@
       const c = await api('/api/catalog/config');
       state.catCfg = c;
       rcVal('cat-alert', c.alert); rcVal('cat-auto', c.auto_enabled); rcVal('cat-cooldown', c.cooldown_min); rcVal('cat-maxdrop', c.max_drop_pct);
+      rcVal('cat-tax', c.tax_pct ? c.tax_pct : '');
     } catch (e) { /* silent */ }
   }
   async function saveCatalogCfg() {
     try {
       const r = await api('/api/catalog/config', { method: 'POST', body: { alert: !!$('cat-alert')?.checked, auto_enabled: !!$('cat-auto')?.checked,
-        cooldown_min: Number($('cat-cooldown')?.value) || 30, max_drop_pct: Number($('cat-maxdrop')?.value) || 10 } });
+        cooldown_min: Number($('cat-cooldown')?.value) || 30, max_drop_pct: Number($('cat-maxdrop')?.value) || 10,
+        tax_pct: Number(String($('cat-tax')?.value || '').replace(',', '.')) || 0 } });
       state.catCfg = r.config;
       toast('Catálogo salvo', 'ok');
     } catch (e) { toast(e.message, 'err'); }
@@ -2580,6 +2866,7 @@
   const CAT_REASON = { reputation_below_threshold: 'reputação abaixo do exigido', shipping_mode: 'forma de envio não aceita', item_paused: 'anúncio pausado',
     item_not_opted_in: 'anúncio não participa do catálogo', winner_has_better_reputation: 'o vencedor tem reputação melhor' };
   const catBrl = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const catMaxDrop = () => Number(state.catCfg?.max_drop_pct) || 10;
   function catBadge(p) {
     const v = state.catInfo[p.id];
     if (!v) return el('span', { class: 'tag cat', title: 'Anúncio de catálogo — clique em 🏷 para ver o preço para ganhar' }, '🏷 Catálogo');
@@ -2623,7 +2910,7 @@
   async function openCatalog(p) {
     $('modal-title').textContent = '🏷 Catálogo';
     const body = el('div', { class: 'cat-modal' });
-    body.appendChild(el('div', { class: 'muted small' }, `${p.title || p.id} · ${p.id}`));
+    body.appendChild(el('div', { class: 'muted small cat-modal-sub' }, `${p.title || p.id} · ${p.id} `, typeChip(p)));
     const info = el('div', { class: 'cat-info' }, el('div', { class: 'muted small' }, 'Consultando o Mercado Livre…'));
     body.appendChild(info);
     const s = state.catSettings[p.id] || { cat_min: p.cat_min || 0, cat_auto: !!p.cat_auto };
@@ -2634,6 +2921,12 @@
       el('label', {}, 'Preço mínimo — nunca vender abaixo de (R$)', minIn),
       el('label', { class: 'switch-row' }, autoCb, el('span', {}, 'Ajustar sozinho para ganhar (só baixa até o necessário, nunca abaixo do mínimo)')));
     body.appendChild(form);
+    const how = el('div', { class: 'muted small cat-how' });
+    const howText = () => { how.textContent = `Como o ajuste funciona: o Mercado Livre calcula o preço exato que faz este anúncio ganhar. Se esse preço for igual ou maior que o seu mínimo, o preço vai direto para ele. Se for menor que o mínimo, nada muda — você só recebe o aviso. Ele nunca sobe o preço, e quedas maiores que ${String(catMaxDrop()).replace('.', ',')}% pedem sua confirmação no Telegram.`; };
+    howText();
+    body.appendChild(how);
+    const what = el('div', { class: 'cat-what hidden' });
+    body.appendChild(what);
     const note = el('div', { class: 'muted small' });
     if (!state.catCfg?.auto_enabled) note.textContent = 'O ajuste automático está desligado em Configurações → Catálogo (os avisos continuam).';
     body.appendChild(note);
@@ -2658,7 +2951,7 @@
     $('modal').classList.remove('hidden');
     let v;
     try {
-      const r = await api(`/api/catalog?ids=${p.id}&fresh=1`);
+      const r = await api(`/api/catalog?ids=${p.id}&winners=1&fresh=1`);
       v = r.items?.[p.id]; Object.assign(state.catSettings, r.settings || {}); if (r.config) state.catCfg = r.config;
       if (v) state.catInfo[p.id] = v;
     } catch (e) { info.innerHTML = ''; info.appendChild(el('div', { class: 'cr-warn err' }, e.message)); return; }
@@ -2667,38 +2960,64 @@
     const head = { winning: '✅ Você está ganhando o 1º lugar', sharing_first_place: '🤝 Você divide o 1º lugar', competing: '⚠ Você não está em 1º lugar', listed: '⏸ Fora da disputa' }[v.status] || v.status;
     info.appendChild(el('div', { class: 'cat-head' }, head));
     const grid = el('div', { class: 'cat-grid-info' });
-    const cell = (k, val) => grid.appendChild(el('div', {}, el('div', { class: 'muted small' }, k), el('strong', {}, val)));
-    cell('Seu preço', catBrl(v.current_price));
+    const cell = (k, val, extra) => { const d = el('div', {}, el('div', { class: 'muted small' }, k), el('strong', {}, val)); if (extra) d.appendChild(extra); grid.appendChild(d); };
+    cell('Seu preço', catBrl(v.current_price), typeChip(p));
     if (v.price_to_win) cell('Preço para ganhar', catBrl(v.price_to_win));
-    if (v.winner) cell('1º lugar agora', `${catBrl(v.winner.price)}${v.winner.item_id === p.id ? ' (você)' : ''}`);
+    const w = v.winner;
+    if (w) cell('1º lugar agora', `${catBrl(w.price)}${w.item_id === p.id ? ' (você)' : ''}`, winnerWho(w, p.id));
     info.appendChild(grid);
+    const own = { listing_type: p.listing_type_id, ...boostHave(v.boosts) };
+    const gap = v.status === 'competing' ? ownWinNote(w, p.id) || catGapNote(v.price_to_win, w, own) : '';
+    if (gap) info.appendChild(el('div', { class: 'cat-gap' }, gap));
     const vs = { maximum: 'a maior parte', medium: 'uma parte', minimum: 'poucas' }[v.visit_share];
     if (vs) info.appendChild(el('div', { class: 'muted small' }, `Você recebe ${vs} das visitas desta página de produto.`));
     if (v.reason?.length) info.appendChild(el('div', { class: 'cr-warn' }, `Motivo: ${v.reason.map(x => CAT_REASON[x] || x).join(', ')}`));
     if (v.boosts?.length) {
-      const ul = el('ul', { class: 'cat-boosts' });
-      v.boosts.forEach(b => ul.appendChild(el('li', {}, `${{ boosted: '✓', not_boosted: '✗', opportunity: '💡', not_apply: '—' }[b.status] || '•'} ${b.description || b.id}`)));
       info.appendChild(el('div', { class: 'muted small', style: 'margin-top:8px' }, 'O que pesa para ganhar (além do preço):'));
-      info.appendChild(ul);
+      info.appendChild(boostList(v.boosts));
     }
+    // manual "Aplicar": never below the minimum (the one typed now or the saved one)
+    const savedMin = Number(state.catSettings[p.id]?.cat_min) || 0;
+    const canApply = () => {
+      const floor = Math.max(Number(String(minIn.value).replace(',', '.')) || 0, savedMin), ptw = Number(v.price_to_win) || 0;
+      return v.status === 'competing' && ptw > 0 && !(floor && ptw < floor - 0.001);
+    };
+    apply.textContent = `Aplicar ${catBrl(v.price_to_win)}`;
+    apply.onclick = async () => {
+      if (!await confirm('Mudar o preço', `O anúncio passa de ${catBrl(v.current_price)} para ${catBrl(v.price_to_win)} no Mercado Livre.`, 'Aplicar')) return;
+      try {
+        const r = await api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: v.price_to_win } });
+        p.price = r.price; delete state.catInfo[p.id];
+        toast(`Preço atualizado: ${catBrl(r.price)}`, 'ok'); renderProducts();
+        catLoad([p.id], true);
+      } catch (e) { toast(e.message, 'err', 7000); }
+    };
+    // what the automatic adjustment would do with the minimum typed now
+    const explain = () => {
+      const min = Number(String(minIn.value).replace(',', '.')) || 0;
+      const ptw = Number(v.price_to_win) || 0;
+      apply.classList.toggle('hidden', !canApply());
+      what.innerHTML = '';
+      if (v.status !== 'competing' || !(ptw > 0) || !(ptw < v.current_price)) { what.classList.add('hidden'); return; }
+      what.classList.remove('hidden');
+      let t, cls = 'cat-what';
+      if (ownWinNote(w, p.id)) { what.className = 'cat-what ok'; what.textContent = 'O ajuste automático não mexe neste anúncio enquanto o 1º lugar for outro anúncio seu.'; return; }
+      if (!min) t = `Hoje: o Mercado Livre diz que este anúncio ganha a ${catBrl(ptw)}. Defina um mínimo para o ajuste automático poder agir.`;
+      else if (ptw < min - 0.001) { t = `Com mínimo de ${catBrl(min)}: o preço para ganhar (${catBrl(ptw)}) fica abaixo dele, então o ajuste automático não mexe no preço — ele continua ${catBrl(v.current_price)} e você recebe o aviso. Baixar até ${catBrl(min)} não faria você ganhar.`; cls += ' warn'; }
+      else {
+        const drop = (v.current_price - ptw) / v.current_price * 100, maxDrop = catMaxDrop();
+        t = drop > maxDrop + 1e-9
+          ? `Com mínimo de ${catBrl(min)}: daria para ganhar a ${catBrl(ptw)}, mas a queda (${drop.toFixed(1).replace('.', ',')}%) passa do limite de ${String(maxDrop).replace('.', ',')}% — o ajuste automático pede sua confirmação no Telegram.`
+          : `Com mínimo de ${catBrl(min)}: ${autoCb.checked ? 'o ajuste automático muda' : 'com "Ajustar sozinho" ligado, o preço iria'} de ${catBrl(v.current_price)} para ${catBrl(ptw)}.`;
+        cls += ' ok';
+      }
+      what.className = cls;
+      what.textContent = t;
+    };
+    minIn.addEventListener('input', explain); autoCb.addEventListener('change', explain);
+    explain(); howText();
     if (typeof p.price === 'number' && Math.abs(p.price - v.current_price) > 0.009)
       info.appendChild(el('div', { class: 'muted small' }, `O preço cadastrado é ${catBrl(p.price)}; o Mercado Livre considera ${catBrl(v.current_price)} (promoção ou desconto ativo). Ajuste a promoção no Mercado Livre se for o caso.`));
-    const min = Number(state.catSettings[p.id]?.cat_min) || 0;
-    if (v.status === 'competing' && v.price_to_win > 0) {
-      if (min && v.price_to_win < min - 0.001) info.appendChild(el('div', { class: 'cr-warn' }, `O preço para ganhar fica abaixo do seu mínimo (${catBrl(min)}).`));
-      else {
-        apply.textContent = `Aplicar ${catBrl(v.price_to_win)}`; apply.classList.remove('hidden');
-        apply.onclick = async () => {
-          if (!await confirm('Mudar o preço', `O anúncio passa de ${catBrl(v.current_price)} para ${catBrl(v.price_to_win)} no Mercado Livre.`, 'Aplicar')) return;
-          try {
-            const r = await api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: v.price_to_win } });
-            p.price = r.price; delete state.catInfo[p.id];
-            toast(`Preço atualizado: ${catBrl(r.price)}`, 'ok'); renderProducts();
-            catLoad([p.id], true);
-          } catch (e) { toast(e.message, 'err', 7000); }
-        };
-      }
-    }
   }
 
   // ════════════ PERGUNTAS DOS ANÚNCIOS ════════════
@@ -2763,24 +3082,131 @@
   const REP_COLOR = { '5_green': ['#00a650', 'verde'], '4_light_green': ['#7ac943', 'verde-clara'], '3_yellow': ['#f5c400', 'amarela'], '2_orange': ['#ff8c00', 'laranja'],
     '1_red': ['#e5352b', 'vermelha'], GREEN: ['#00a650', 'verde'], LIGHT_GREEN: ['#7ac943', 'verde-clara'], YELLOW: ['#f5c400', 'amarela'], ORANGE: ['#ff8c00', 'laranja'], RED: ['#e5352b', 'vermelha'] };
   const POWER = { platinum: 'MercadoLíder Platinum', gold: 'MercadoLíder Gold', silver: 'MercadoLíder' };
-  function sellerTag(s, level) {
-    const box = el('span', { class: 'cat-seller' });
-    const lv = REP_COLOR[(s && s.level) || level || ''];
-    if (lv) box.appendChild(el('span', { class: 'rep-dot', title: `Reputação ${lv[1]}`, style: `background:${lv[0]}` }));
-    box.appendChild(el('strong', {}, s?.nickname || 'vendedor'));
-    if (s?.power && POWER[s.power]) box.appendChild(el('span', { class: 'cat-chip medal' }, POWER[s.power]));
+  const REP_LEVEL = { '5_green': '5/5', '4_light_green': '4/5', '3_yellow': '3/5', '2_orange': '2/5', '1_red': '1/5', GREEN: '5/5', LIGHT_GREEN: '4/5', YELLOW: '3/5', ORANGE: '2/5', RED: '1/5' };
+  const compactNum = n => n >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : n >= 1e4 ? `${Math.round(n / 1e3).toLocaleString('pt-BR')} mil` : Number(n).toLocaleString('pt-BR');
+  // detail: a second line with the reputation, positive ratings and sales
+  function sellerTag(s, level, detail) {
+    const box = el('span', { class: `cat-seller${detail ? ' detail' : ''}` });
+    const key = (s && s.level) || level || '', lv = REP_COLOR[key];
+    const top = el('span', { class: 'cat-seller-top' });
+    if (lv) top.appendChild(el('span', { class: 'rep-dot', title: `Reputação ${lv[1]}`, style: `background:${lv[0]}` }));
+    top.appendChild(el('strong', {}, s?.nickname || 'vendedor'));
+    if (s?.power && POWER[s.power]) top.appendChild(el('span', { class: 'cat-chip medal' }, POWER[s.power]));
+    box.appendChild(top);
+    if (detail) {
+      const bits = [lv ? `reputação ${lv[1]}${REP_LEVEL[key] ? ` (${REP_LEVEL[key]})` : ''}` : 'reputação não informada',
+        s?.positive != null ? `${String(s.positive).replace('.', ',')}% de avaliações positivas` : '', s?.sales ? `${compactNum(s.sales)} vendas` : ''].filter(Boolean);
+      box.appendChild(el('span', { class: 'muted small cat-seller-rep' }, bits.join(' · ')));
+    }
     return box;
   }
-  function perkChips(x) {
+  // other sellers' stock comes from Mercado Livre as a range (1 = até 50, 50 = 51 a 100…)
+  const STOCK_REF = { 1: 'até 50', 50: '51 a 100', 100: '101 a 150', 150: '151 a 200', 200: '201 a 250', 250: '251 a 500', 500: '501 a 5.000', 5000: '5.001 a 50.000', 50000: 'mais de 50.000' };
+  const stockLabel = (n, exact) => n == null ? '—' : exact ? `${Number(n).toLocaleString('pt-BR')} un.` : (STOCK_REF[n] || Number(n).toLocaleString('pt-BR'));
+  const LOGI = { fulfillment: 'Full', drop_off: 'agência/ponto de entrega', xd_drop_off: 'agência/ponto de entrega', cross_docking: 'coleta', self_service: 'Flex', default: 'Mercado Envios', custom: 'envio próprio' };
+  // what is left of one sale: ML fee of the type (+ the fixed part below R$ 79) and the shipping you pay
+  function catNet(price, type, fees, ship, cost, taxPct) {
+    if (!(price > 0) || !fees) return null;
+    const k = LT[type] === 'Premium' ? 'gold_pro' : 'gold_special';
+    const band = price < 79 ? fees.lo : fees.hi, r = (band || fees.hi || fees.lo)?.[k];
+    if (!r) return null;
+    const round = x => Math.round(x * 100) / 100;
+    const fee = round(price * r.pct / 100 + (band ? r.fixed : 0));
+    const net = ship == null ? null : round(price - fee - ship);
+    return { fee, ship, net, gross: round(price - fee), approx: !band, profit: net != null && cost > 0 ? round(net - cost - price * (taxPct || 0) / 100) : null };
+  }
+  // the verdict of a price typed in an editor: what is left, profit, whether it wins
+  function catPriceVerdict(price, c) {
+    if (!(price > 0)) return 'Digite um preço.';
+    const n = catNet(price, c.listing_type, c.fees, c.ship, c.cost, c.tax_pct);
+    const parts = [];
+    if (!n) parts.push('Não consegui calcular a tarifa do Mercado Livre agora.');
+    else {
+      parts.push(`${n.approx ? '≈ ' : ''}Tarifa ${catBrl(n.fee)}${n.ship == null ? '' : n.ship ? ` + frete ${catBrl(n.ship)}` : ' (frete pago pelo comprador)'} → sobra ${catBrl(n.net == null ? n.gross : n.net)}${n.net == null ? ' antes do frete' : ''}`);
+      if (n.profit != null) parts.push(`lucro ${catBrl(n.profit)}`);
+    }
+    const ptw = Number(c.price_to_win) || 0, cur = Number(c.current_price) || 0;
+    if (c.status_catalog === 'competing' && ptw > 0) parts.push(price <= ptw + 0.001 ? 'ganha o 1º lugar (pelo cálculo do ML)' : `não ganha — o ML pede até ${catBrl(ptw)}`);
+    else if (c.status_catalog === 'winning' || c.status_catalog === 'sharing_first_place') parts.push(price <= cur + 0.001 ? 'continua em 1º' : 'pode perder o 1º lugar (o ML não diz até quanto dá para subir)');
+    if (c.cat_min && price < c.cat_min - 0.001) parts.push(`⚠ abaixo do seu mínimo (${catBrl(c.cat_min)})`);
+    return parts.join(' · ');
+  }
+  const itemUrl = id => `https://produto.mercadolivre.com.br/${String(id).replace(/^MLB/, 'MLB-')}-_JM`;
+  // who holds the 1st place: seller, Clássico/Premium and what it offers
+  function winnerWho(w, myId) {
+    const who = el('div', { class: 'catm-who' });
+    if (w.mine && w.item_id === myId) { who.appendChild(el('span', { class: 'cat-chip ok' }, 'é você')); return who; }
+    if (w.mine) who.appendChild(el('span', { class: 'cat-chip ok', title: 'Outro anúncio seu neste mesmo catálogo' }, `seu outro anúncio ${w.item_id}`));
+    else if (w.seller) who.appendChild(sellerTag(w.seller));
+    else who.appendChild(el('a', { class: 'cat-link small', href: itemUrl(w.item_id), target: '_blank', rel: 'noopener', title: 'O Mercado Livre não informou o vendedor — abra o anúncio para ver' }, `${w.item_id} ↗`));
+    who.appendChild(perkChips(w));
+    return who;
+  }
+  // Listing type: listing_type_id from Mercado Livre is exact (gold_pro = Premium,
+  // gold_special = Clássico). Without it, the free_installments boost still says
+  // whether the listing offers parcelamento sem juros — shown as deduced.
+  const LT = { gold_pro: 'Premium', gold_premium: 'Premium', gold_special: 'Clássico', free: 'Grátis' };
+  const ltOf = x => LT[x?.listing_type || x?.listing_type_id] || '';
+  const ltGuess = x => ltOf(x) || (x?.free_installments === true ? 'Premium' : x?.free_installments === false ? 'Clássico' : '');
+  function typeChip(x) {
+    const t = ltOf(x);
+    if (t === 'Premium') return el('span', { class: 'cat-chip prem', title: 'Anúncio Premium: oferece parcelamento sem juros e paga tarifa maior (informado pelo Mercado Livre)' }, 'Premium');
+    if (t === 'Clássico') return el('span', { class: 'cat-chip classic', title: 'Anúncio Clássico: sem parcelamento sem juros, tarifa menor (informado pelo Mercado Livre)' }, 'Clássico');
+    if (t) return el('span', { class: 'cat-chip warn', title: 'Anúncio Grátis: pouca exposição' }, t);
+    if (x?.free_installments === true) return el('span', { class: 'cat-chip prem guess', title: 'Deduzido: o Mercado Livre informa que este anúncio oferece parcelamento sem juros, o que é do Premium' }, 'Premium');
+    if (x?.free_installments === false) return el('span', { class: 'cat-chip classic guess', title: 'Deduzido: o Mercado Livre informa que este anúncio não oferece parcelamento sem juros, o que é do Clássico' }, 'Clássico');
+    return null;
+  }
+  function perkChips(x, withType = true) {
     const box = el('span', { class: 'cat-perks' });
     const add = (t, cls, title) => box.appendChild(el('span', { class: `cat-chip ${cls || ''}`, title: title || t }, t));
+    const tc = withType ? typeChip(x) : null;
+    if (tc) box.appendChild(tc);
     if (x.full) add('⚡ Full', 'full', 'Enviado pelo Full (estoque no Mercado Livre)');
     if (x.free_shipping) add('Frete grátis', 'ok');
-    if (x.premium) add('Parcela sem juros', 'ok', 'Anúncio Premium: parcelamento sem juros');
+    if (x.same_day) add('Chega no mesmo dia', 'ok', 'Entrega no mesmo dia');
     if (x.official) add('Loja oficial', '');
     if (x.original_price) add('Em promoção', 'warn', `De ${catBrl(x.original_price)}`);
     if (x.condition && x.condition !== 'new') add(x.condition === 'used' ? 'Usado' : 'Recondicionado', 'warn');
     return box;
+  }
+  // what a listing offers, from the boosts of its own price to win
+  function boostHave(bs) {
+    const f = {};
+    (bs || []).forEach(b => {
+      const has = b.status === 'boosted' || b.status === 'not_boosted' ? true : b.status === 'opportunity' ? false : null;
+      const k = { fulfillment: 'full', free_shipping: 'free_shipping', free_installments: 'free_installments', same_day_shipping: 'same_day' }[b.id];
+      if (k && has !== null) f[k] = has;
+    });
+    return f;
+  }
+  const BOOST_LABEL = { fulfillment: 'Envio pelo Full', free_installments: 'Parcelamento sem juros (anúncio Premium)', free_shipping: 'Frete grátis', same_day_shipping: 'Entrega no mesmo dia' };
+  const BOOST_STATUS = { boosted: ['✓', 'você tem — ajuda a ganhar'], not_boosted: ['✓', 'você tem — não faz diferença neste catálogo'], opportunity: ['💡', 'você não tem — ajudaria a ganhar'], not_apply: ['—', 'não conta neste catálogo'] };
+  function boostList(bs) {
+    const ul = el('ul', { class: 'cat-boosts' });
+    bs.forEach(b => {
+      const [sym, what] = BOOST_STATUS[b.status] || ['•', ''];
+      ul.appendChild(el('li', { title: b.description || '' }, `${sym} ${BOOST_LABEL[b.id] || b.description || b.id}${what ? ` — ${what}` : ''}`));
+    });
+    return ul;
+  }
+  // 1st place is your other listing in the same catalog (Clássico x Premium)
+  const ownWinNote = (w, myId) => w?.mine && w.item_id && w.item_id !== myId
+    ? `Quem está em 1º é o seu outro anúncio (${w.item_id}). Baixar este só troca qual dos seus aparece e diminui o que sobra — por isso o ajuste automático não mexe nele.` : '';
+  // why the price to win is not just "a bit below the winner": what the winner
+  // has that your listing doesn't (only what Mercado Livre actually reported)
+  function catGapNote(ptw, w, own) {
+    if (!(ptw > 0) || !w || !(w.price > 0) || w.mine) return '';
+    const diff = Math.round((w.price - ptw) * 100) / 100;
+    if (Math.abs(diff) < 0.01) return '';
+    if (diff < 0) return `Você ganha mesmo cobrando mais que o 1º lugar (${catBrl(w.price)}): o Mercado Livre pesa as vantagens do seu anúncio.`;
+    const ot = ltGuess(own), adv = [];
+    if (ltGuess(w) === 'Premium' && ot === 'Clássico') adv.push('é Premium (parcelamento sem juros)');
+    if (w.full === true && own.full === false) adv.push('tem Full');
+    if (w.free_shipping === true && own.free_shipping === false) adv.push('tem frete grátis');
+    if (w.same_day === true && own.same_day === false) adv.push('entrega no mesmo dia');
+    return `O 1º lugar cobra ${catBrl(w.price)}, mas para passar na frente você precisa de ${catBrl(ptw)} (${catBrl(diff)} abaixo)${adv.length
+      ? ` — ele ${adv.join(', ')} e o seu anúncio não.` : '. Além do preço, o Mercado Livre pesa envio, parcelamento sem juros e reputação.'}`;
   }
   function catTab(name) {
     state.catTabName = name;
@@ -2794,20 +3220,21 @@
     if (!state.products.length) { catMineRender(); await loadProducts({ noCatalog: true }); }
     if (Date.now() - state.catMineAt > 600000) catMineLoad(false); else catMineRender();
   }
-  // your catalog listings: price to win + who is winning (20 per request)
+  // your catalog listings: price to win + who is winning (10 per request — the
+  // winner lookup can take a few calls per catalog)
   async function catMineLoad(fresh) {
     if (state.catMineLoading) return;
     const ids = state.products.filter(p => p.catalog_listing).map(p => p.id);
     if (!ids.length) { state.catMineAt = Date.now(); catMineRender(); return; }
     state.catMineLoading = true; catMineRender();
     try {
-      for (let i = 0; i < ids.length; i += 20) {
-        const r = await api(`/api/catalog?ids=${ids.slice(i, i + 20).join(',')}&winners=1${fresh ? '&fresh=1' : ''}`);
+      for (let i = 0; i < ids.length; i += 10) {
+        const r = await api(`/api/catalog?ids=${ids.slice(i, i + 10).join(',')}&winners=1${fresh ? '&fresh=1' : ''}`);
         Object.assign(state.catInfo, r.items || {}); Object.assign(state.catSettings, r.settings || {});
         if (r.config) state.catCfg = r.config;
         if (r.rate_limited) { toast('O Mercado Livre pediu uma pausa — parte dos anúncios fica para depois', 'warn', 6000); break; }
         catMineRender();
-        if (i + 20 < ids.length) await new Promise(res => setTimeout(res, 400));
+        if (i + 10 < ids.length) await new Promise(res => setTimeout(res, 400));
       }
       state.catMineAt = Date.now();
     } catch (e) { toast(e.message, 'err', 6000); }
@@ -2855,11 +3282,14 @@
     const card = el('div', { class: `catm-card ${v?.status || ''}`, 'data-pid': p.id });
     const head = el('div', { class: 'catm-head' });
     if (/^https:\/\//.test(p.thumbnail || '')) head.appendChild(el('img', { src: p.thumbnail, alt: '', class: 'q-thumb', loading: 'lazy' }));
-    head.appendChild(el('div', { class: 'catm-title' }, el('div', { class: 'q-item' }, p.title || p.id), el('div', { class: 'muted small' }, `${p.id}${p.listing_status && p.listing_status !== 'active' ? ' · ' + p.listing_status : ''}`)));
+    const stock = p.available_quantity != null && p.available_quantity !== '?' ? ` · estoque ${p.available_quantity}` : '';
+    head.appendChild(el('div', { class: 'catm-title' }, el('div', { class: 'q-item' }, p.title || p.id),
+      el('div', { class: 'muted small catm-sub' }, `${p.id}${p.listing_status && p.listing_status !== 'active' ? ' · ' + p.listing_status : ''} `, typeChip(p), stock)));
     head.appendChild(catBadge(p));
     card.appendChild(head);
     const grid = el('div', { class: 'catm-grid' });
     const cell = (k, val, extra) => { const d = el('div', {}, el('div', { class: 'muted small' }, k), el('strong', {}, val)); if (extra) d.appendChild(extra); grid.appendChild(d); };
+    let gap = '';
     if (!v) cell('Situação', state.catMineLoading ? 'consultando…' : 'não verificado');
     else if (v.error) cell('Situação', `sem dados (${v.error})`);
     else {
@@ -2867,39 +3297,98 @@
       if (v.status === 'competing' && v.price_to_win) cell('Preço para ganhar', catBrl(v.price_to_win), el('div', { class: 'muted small' }, `${catBrl(v.current_price - v.price_to_win)} abaixo do atual`));
       const w = v.winner;
       if (w) {
-        const who = el('div', { class: 'catm-who' });
-        if (w.mine) who.appendChild(el('span', { class: 'cat-chip ok' }, 'é você'));
-        else { if (w.seller) who.appendChild(sellerTag(w.seller)); who.appendChild(perkChips(w)); }
+        const who = winnerWho(w, p.id);
+        if (!w.mine && w.available != null) who.appendChild(el('span', { class: 'muted small', title: 'O Mercado Livre mostra o estoque dos concorrentes por faixas' }, `estoque ${stockLabel(w.available)}`));
         cell('1º lugar agora', catBrl(w.price), who);
       }
       if (v.reason?.length) cell('Por que está fora', v.reason.map(x => CAT_REASON[x] || x).join(', '));
+      if (v.status === 'competing') gap = ownWinNote(w, p.id) || catGapNote(v.price_to_win, w, { listing_type: p.listing_type_id, ...boostHave(v.boosts) });
     }
     card.appendChild(grid);
+    if (gap) card.appendChild(el('div', { class: 'cat-gap' }, gap));
     const foot = el('div', { class: 'catm-foot' });
     foot.appendChild(el('span', { class: 'muted small' }, s.cat_min ? `Mínimo ${catBrl(s.cat_min)}${s.cat_auto ? ' · ajuste automático ligado' : ''}` : 'Sem preço mínimo definido'));
     const acts = el('div', { class: 'catm-acts' });
     const pid = p.catalog_product_id || v?.catalog_product_id;
-    if (pid) acts.appendChild(el('button', { class: 'btn dark sm', onclick: () => catOpenProduct(pid, { from: 'mine' }) }, '👥 Ver concorrentes'));
+    if (pid) acts.appendChild(el('button', { class: 'btn dark sm', title: 'Quanto sobra em cada preço e tipo, o que melhora a posição, análise de IA e todos os concorrentes',
+      onclick: () => catOpenProduct(pid, { from: 'mine', focus: p.id }) }, '📈 Otimizar e ver concorrentes'));
     const min = Number(s.cat_min) || 0;
     if (v?.status === 'competing' && v.price_to_win > 0 && !(min && v.price_to_win < min - 0.001)) {
-      acts.appendChild(el('button', { class: 'btn green sm', onclick: () => catApply(p, v.current_price, v.price_to_win) }, `Aplicar ${catBrl(v.price_to_win)}`));
+      acts.appendChild(el('button', { class: 'btn green sm', onclick: () => catSetPrice(p, v.current_price, v.price_to_win) }, `Aplicar ${catBrl(v.price_to_win)}`));
     }
+    acts.appendChild(el('button', { class: 'btn ghost sm', title: 'Mudar o preço para qualquer valor, vendo quanto sobra', onclick: () => catPriceEditor(card, p, v) }, '✏ Preço'));
     acts.appendChild(el('button', { class: 'btn ghost sm', title: 'Preço mínimo e ajuste automático', onclick: () => openCatalog(p) }, '⚙ Mínimo'));
     foot.appendChild(acts);
     card.appendChild(foot);
     return card;
   }
-  async function catApply(p, from, to, after) {
-    if (!await confirm('Mudar o preço', `${p.title || p.id}: de ${catBrl(from)} para ${catBrl(to)} no Mercado Livre.`, 'Aplicar')) return;
+  // change the price to any value (winning or not); below your minimum it asks again
+  async function catSetPrice(p, from, to, after, okLabel = 'Aplicar') {
+    to = Math.round(Number(to) * 100) / 100;
+    if (!(to > 0)) { toast('Digite um preço válido', 'warn'); return false; }
+    if (!await confirm('Mudar o preço', `${p.title || p.id}: de ${catBrl(from)} para ${catBrl(to)} no Mercado Livre.`, okLabel)) return false;
+    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: to, ...(force ? { force: true } : {}) } });
     try {
-      const r = await api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: to } });
-      p.price = r.price;
+      let r;
+      try { r = await send(false); } catch (e) {
+        if (e.status !== 409) throw e;
+        if (!await confirm('Abaixo do seu mínimo', `${catBrl(to)} fica abaixo do preço mínimo que você definiu para este anúncio. Mudar mesmo assim? O mínimo continua valendo para o ajuste automático.`, 'Mudar mesmo assim')) return false;
+        r = await send(true);
+      }
+      p.price = r.price; delete state.catCosts[p.id];
       toast(`Preço atualizado: ${catBrl(r.price)}`, 'ok');
       const x = await api(`/api/catalog?ids=${p.id}&winners=1&fresh=1`).catch(() => null);
       if (x?.items) Object.assign(state.catInfo, x.items);
       catMineRender();
       if (after) after();
-    } catch (e) { toast(e.message, 'err', 7000); }
+      return true;
+    } catch (e) { toast(e.message, 'err', 7000); return false; }
+  }
+  // fees and shipping of one of your listings (5 min), for the price editor
+  state.catCosts = {};
+  async function catCostsFor(id, price) {
+    const c = state.catCosts[id];
+    if (!price && c && Date.now() - c.at < 300000) return c.v;
+    const v = await api(`/api/catalog/costs?item_id=${id}${price ? `&price=${price.toFixed(2)}` : ''}`);
+    if (c && price) { v.fees = { hi: v.fees.hi || c.v.fees.hi, lo: v.fees.lo || c.v.fees.lo }; }
+    state.catCosts[id] = { at: Date.now(), v };
+    return v;
+  }
+  // the card's simple price editor: any price, with what is left and whether it wins
+  async function catPriceEditor(card, p, v) {
+    const open = card.querySelector('.cat-pedit');
+    if (open) { open.remove(); return; }
+    const box = el('div', { class: 'cat-pedit' });
+    const cur = Number(v?.current_price || p.price) || 0;
+    const input = el('input', { type: 'number', min: '0', step: '0.01', value: cur ? String(cur) : '' });
+    const out = el('div', { class: 'cat-pedit-out muted small' }, 'Calculando quanto sobra…');
+    const save = el('button', { class: 'btn green sm' }, 'Salvar preço');
+    box.append(el('label', { class: 'cat-pedit-row' }, el('span', {}, 'Novo preço (R$)'), input, save,
+      el('button', { class: 'btn ghost sm', onclick: () => box.remove() }, 'Cancelar')), out);
+    card.querySelector('.catm-foot').before(box);
+    let costs = null, refetch = null;
+    const read = () => Math.round((Number(String(input.value).replace(',', '.')) || 0) * 100) / 100;
+    const show = () => {
+      if (!costs) return;
+      const price = read();
+      out.textContent = catPriceVerdict(price, costs);
+      // another fee band (R$ 79): ask Mercado Livre for that price
+      if (price > 0 && catNet(price, costs.listing_type, costs.fees, 0)?.approx) {
+        clearTimeout(refetch);
+        refetch = setTimeout(async () => { try { costs = await catCostsFor(p.id, price); show(); } catch { /* fica a estimativa */ } }, 600);
+      }
+    };
+    input.addEventListener('input', show);
+    save.onclick = async () => {
+      const to = read();
+      if (Math.abs(to - cur) < 0.005) { toast('É o mesmo preço de agora', 'warn'); return; }
+      save.disabled = true;
+      const ok = await catSetPrice(p, cur, to, null, 'Mudar preço');
+      save.disabled = false;
+      if (ok) box.remove();
+    };
+    try { input.focus(); } catch { /* sem foco */ }
+    try { costs = await catCostsFor(p.id); show(); } catch (e) { out.textContent = `Não consegui calcular quanto sobra: ${e.message}`; }
   }
   // research: a link, a code or a product name
   async function catSearch() {
@@ -2924,6 +3413,7 @@
   }
   async function catOpenProduct(id, opts = {}) {
     if (opts.from) state.catDetailFrom = opts.from;
+    state.catFocus = opts.focus || null;
     if (state.catTabName !== 'search') {
       state.catTabName = 'search';
       $$('[data-cat-tab]').forEach(b => b.classList.toggle('active', b.dataset.catTab === 'search'));
@@ -2939,12 +3429,14 @@
       catRenderDetail(v);
     } catch (e) { det.innerHTML = ''; det.appendChild(el('div', { class: 'cr-warn err' }, e.message)); }
   }
+  // the listing in the products list (or a stand-in), to change its price
+  const catProd = (v, mi) => state.products.find(p => p.id === mi.item_id) || { id: mi.item_id, title: mi.title || v.name, price: mi.current_price || mi.price };
   function catRenderDetail(v) {
     const det = $('catd');
     det.innerHTML = '';
     const top = el('div', { class: 'catd-top' });
     if (state.catDetailFrom === 'mine') top.appendChild(el('button', { class: 'btn ghost sm', onclick: () => catTab('mine') }, '← Meus catálogos'));
-    top.appendChild(el('button', { class: 'btn ghost sm', onclick: () => catOpenProduct(v.id, { fresh: true }) }, '↻ Atualizar'));
+    top.appendChild(el('button', { class: 'btn ghost sm', onclick: () => catOpenProduct(v.id, { fresh: true, focus: state.catFocus }) }, '↻ Atualizar'));
     if (/^https:\/\//.test(v.permalink || '')) top.appendChild(el('a', { class: 'btn ghost sm', href: v.permalink, target: '_blank', rel: 'noopener' }, 'Abrir no Mercado Livre ↗'));
     det.appendChild(top);
     const head = el('div', { class: 'catd-head' });
@@ -2962,81 +3454,321 @@
       det.appendChild(box);
       return;
     }
-    const w = v.winner, sellers = v.sellers || {};
+    const w = v.winner, sellers = v.sellers || {}, comps = v.competitors || [], econ = v.econ || {}, fees = econ.fees || null;
     // your listings in this catalog (exact price to win from Mercado Livre)
     (v.mine || []).forEach(mi => {
-      const b = el('div', { class: `catd-mine ${mi.status}` });
+      const b = el('div', { class: `catd-mine ${mi.status}`, 'data-item': mi.item_id });
       const head2 = { winning: '✅ Você está ganhando este catálogo', sharing_first_place: '🤝 Você divide o 1º lugar', competing: '⚠ Você está neste catálogo, mas não em 1º', listed: '⏸ Seu anúncio está fora da disputa' }[mi.status] || 'Você está neste catálogo';
       b.appendChild(el('strong', {}, head2));
-      b.appendChild(el('div', {}, `Seu anúncio ${mi.item_id}: ${catBrl(mi.price)}${mi.price_to_win && mi.status === 'competing' ? ` · preço exato para ganhar (calculado pelo ML): ${catBrl(mi.price_to_win)}` : ''}`));
+      const now = mi.current_price || mi.price;
+      b.appendChild(el('div', { class: 'catd-mine-line' }, `Seu anúncio ${mi.item_id} `, typeChip(mi), ` ${catBrl(now)}${mi.price_to_win && mi.status === 'competing' ? ` · preço exato para ganhar (calculado pelo ML): ${catBrl(mi.price_to_win)}` : ''}`));
+      if (mi.status === 'competing') {
+        const own = { ...boostHave(mi.boosts), listing_type: mi.listing_type, ...(mi.full !== undefined ? { full: mi.full } : {}) };
+        const gap = ownWinNote(w, mi.item_id) || catGapNote(mi.price_to_win, w, own);
+        if (gap) b.appendChild(el('div', { class: 'cat-gap' }, gap));
+      }
       if (mi.reason?.length) b.appendChild(el('div', { class: 'muted small' }, `Motivo: ${mi.reason.map(x => CAT_REASON[x] || x).join(', ')}`));
       const opp = (mi.boosts || []).filter(x => x.status === 'opportunity');
-      if (opp.length) b.appendChild(el('div', { class: 'muted small' }, `💡 Ajudaria a ganhar: ${opp.map(x => x.description || x.id).join('; ')}`));
+      if (opp.length) b.appendChild(el('div', { class: 'muted small' }, `💡 Ajudaria a ganhar: ${opp.map(x => BOOST_LABEL[x.id] || x.description || x.id).join('; ')}`));
+      const sc = (mi.scenarios || []).find(x => x.key === 'ptw');
+      if (sc && sc.net != null) b.appendChild(el('div', { class: 'catd-fee muted small' }, `A ${catBrl(sc.price)}, como ${LT[sc.type]}, sobram ~${catBrl(sc.net)} por venda (tarifa ${catBrl(sc.fee)} e frete ${catBrl(sc.ship)}; antes do custo do produto e impostos).`));
+      const prod = catProd(v, mi);
       if (mi.status === 'competing' && mi.price_to_win > 0 && !(mi.cat_min && mi.price_to_win < mi.cat_min - 0.001)) {
-        const prod = state.products.find(p => p.id === mi.item_id) || { id: mi.item_id, title: v.name };
-        b.appendChild(el('button', { class: 'btn green sm', onclick: () => catApply(prod, mi.price, mi.price_to_win, () => catOpenProduct(v.id, { fresh: true })) }, `Aplicar ${catBrl(mi.price_to_win)}`));
-      } else if (mi.status === 'competing' && mi.cat_min && mi.price_to_win < mi.cat_min) b.appendChild(el('div', { class: 'cr-warn' }, `O preço para ganhar fica abaixo do seu mínimo (${catBrl(mi.cat_min)}).`));
+        b.appendChild(el('button', { class: 'btn green sm', onclick: () => catSetPrice(prod, now, mi.price_to_win, () => catOpenProduct(v.id, { fresh: true, focus: mi.item_id })) }, `Aplicar ${catBrl(mi.price_to_win)}`));
+      } else if (mi.status === 'competing' && mi.cat_min && mi.price_to_win < mi.cat_min) b.appendChild(el('div', { class: 'cr-warn' }, `O preço para ganhar fica abaixo do seu mínimo (${catBrl(mi.cat_min)}) — o ajuste automático não mexe neste anúncio.`));
+      b.appendChild(catOptBlock(v, mi, prod));
       det.appendChild(b);
     });
+    // what is left at a price, as Clássico and as Premium (fee + shipping, before cost and taxes)
+    const bothNets = price => {
+      const parts = ['gold_special', 'gold_pro'].map(t => { const n = catNet(price, t, fees, econ.ship_std); return n ? `~${catBrl(n.net ?? n.gross)} como ${LT[t]}` : ''; }).filter(Boolean);
+      if (!parts.length) return '';
+      return `A ${catBrl(price)} sobraria ${parts.join(' ou ')} (${econ.ship_std != null ? 'tarifa do ML e frete' : 'só a tarifa do ML, antes do frete'}; antes do custo do produto e impostos).`;
+    };
+    // what to aim for when you don't sell in this catalog yet
+    const sugFor = (ref, isWinner) => {
+      const sug = el('div', { class: 'catd-sug' });
+      const s = sellers[ref.seller_id], t = ltGuess(ref);
+      sug.appendChild(el('div', {}, el('strong', {}, isWinner ? `Para disputar: preço abaixo de ${catBrl(ref.price)}` : `Referência: o menor preço agora é ${catBrl(ref.price)}`)));
+      const has = [t === 'Premium' ? 'Premium (parcelamento sem juros)' : t, ref.full ? 'Full' : '', ref.free_shipping ? 'frete grátis' : '', s?.power ? POWER[s.power] : ''].filter(Boolean);
+      if (has.length) sug.appendChild(el('div', { class: 'muted small' }, `${isWinner ? 'O 1º lugar' : 'Esse anúncio'}: ${has.join(' · ')}. Sem as mesmas vantagens, você provavelmente precisa ficar mais abaixo — o Mercado Livre pesa preço, tipo de anúncio (parcelamento sem juros), envio e reputação.`));
+      sug.appendChild(el('div', { class: 'muted small' }, 'Um anúncio Clássico costuma precisar de um preço menor que um Premium para ganhar o mesmo catálogo (o parcelamento sem juros conta a favor do Premium), mas paga tarifa menor. O preço exato só aparece depois que você tem um anúncio aqui (ele vem para "Meus catálogos").'));
+      const line = bothNets(Math.max(0.01, Math.round((ref.price - (isWinner ? 0.01 : 0)) * 100) / 100));
+      if (line) sug.appendChild(el('div', { class: 'catd-fee muted small' }, line));
+      return sug;
+    };
     // winner
     const wb = el('div', { class: 'catd-winner' });
     wb.appendChild(el('div', { class: 'catd-label' }, '🥇 1º lugar agora'));
-    if (!w) wb.appendChild(el('div', {}, 'Ninguém está ganhando este catálogo neste momento (a disputa pode estar começando).'));
-    else {
+    if (!w) {
+      // /products often comes without buy_box_winner — say so instead of guessing
+      wb.appendChild(el('div', {}, (v.mine || []).length
+        ? 'O Mercado Livre não informou quem está em 1º lugar agora (nem na página do produto, nem no seu anúncio).'
+        : 'O Mercado Livre não informou quem está em 1º lugar agora. A ordem abaixo é só por preço — quem ganha também depende do tipo de anúncio, do envio e da reputação.'));
+      const low = comps.find(x => !x.condition || x.condition === 'new') || comps[0];
+      if (low && !low.mine) {
+        const who = el('div', { class: 'catm-who' });
+        who.appendChild(el('span', { class: 'muted small' }, `Menor preço: ${catBrl(low.price)} —`));
+        who.appendChild(sellerTag(sellers[low.seller_id], low.level));
+        who.appendChild(perkChips(low));
+        wb.appendChild(who);
+        if (!(v.mine || []).length) wb.appendChild(sugFor(low, false));
+      }
+    } else {
       wb.appendChild(el('div', { class: 'catd-price' }, catBrl(w.price), w.original_price ? el('s', { class: 'muted small' }, ` ${catBrl(w.original_price)}`) : ''));
       const who = el('div', { class: 'catm-who' });
-      if (w.mine) who.appendChild(el('span', { class: 'cat-chip ok' }, 'é você'));
-      else who.appendChild(sellerTag(sellers[w.seller_id], w.level));
+      if (w.mine) who.appendChild(el('span', { class: 'cat-chip ok' }, (v.mine || []).length > 1 ? `é você (${w.item_id})` : 'é você'));
+      else if (w.seller_id) who.appendChild(sellerTag(sellers[w.seller_id], w.level, true));
+      else who.appendChild(el('a', { class: 'cat-link small', href: itemUrl(w.item_id), target: '_blank', rel: 'noopener' }, `${w.item_id} ↗`));
       who.appendChild(perkChips(w));
       wb.appendChild(who);
-      const s = sellers[w.seller_id];
-      const facts = [s?.sales ? `${s.sales.toLocaleString('pt-BR')} vendas no ML` : '', w.sold ? `${Number(w.sold).toLocaleString('pt-BR')} vendidos neste anúncio` : '', w.available != null ? `estoque ${w.available}` : ''].filter(Boolean);
+      const facts = [w.sold ? `${Number(w.sold).toLocaleString('pt-BR')} vendidos neste anúncio` : '', !w.mine && w.available != null ? `estoque ${stockLabel(w.available)}` : ''].filter(Boolean);
       if (facts.length) wb.appendChild(el('div', { class: 'muted small' }, facts.join(' · ')));
-      if (!w.mine && !(v.mine || []).length) {
-        const sug = el('div', { class: 'catd-sug' });
-        sug.appendChild(el('div', {}, el('strong', {}, `Para disputar: preço abaixo de ${catBrl(w.price)}`)));
-        const has = [w.full ? 'Full' : '', w.free_shipping ? 'frete grátis' : '', w.premium ? 'parcelamento sem juros (Premium)' : '', s?.power ? POWER[s.power] : ''].filter(Boolean);
-        sug.appendChild(el('div', { class: 'muted small' }, has.length
-          ? `O 1º lugar tem ${has.join(', ')}. Sem isso, você provavelmente precisa ficar mais abaixo — o Mercado Livre pesa preço, reputação, forma de envio e parcelamento.`
-          : 'O Mercado Livre pesa preço, reputação, forma de envio e parcelamento.'));
-        sug.appendChild(el('div', { class: 'muted small' }, 'O preço exato para ganhar só aparece depois que você tem um anúncio neste catálogo (ele vem para "Meus catálogos").'));
-        const fee = el('div', { class: 'catd-fee muted small' }, v.category_id ? 'Calculando quanto sobra…' : '');
-        sug.appendChild(fee);
-        wb.appendChild(sug);
-        if (v.category_id) catFees(fee, Math.max(0.01, Math.round((w.price - 0.01) * 100) / 100), v.category_id);
-      }
+      if (!w.mine && !(v.mine || []).length) wb.appendChild(sugFor(w, true));
     }
     if (v.range && v.range.min && v.range.max && v.range.min !== v.range.max) wb.appendChild(el('div', { class: 'muted small' }, `Faixa de preço do 1º lugar informada pelo ML: ${catBrl(v.range.min)} a ${catBrl(v.range.max)}`));
     det.appendChild(wb);
     // everyone competing
-    if (v.competitors?.length) {
-      det.appendChild(el('h3', { class: 'catd-sub' }, `Todos que disputam (${v.total || v.competitors.length}) — do menor preço para o maior`));
+    if (comps.length) {
+      det.appendChild(el('h3', { class: 'catd-sub' }, `Todos que disputam (${v.total || comps.length}) — do menor preço para o maior`));
+      const nP = comps.filter(x => ltOf(x) === 'Premium').length, nC = comps.filter(x => ltOf(x) === 'Clássico').length;
+      const nU = comps.filter(x => !ltOf(x)).length;
+      det.appendChild(el('div', { class: 'muted small cat-legend' },
+        `Tipo de anúncio, informado pelo Mercado Livre em cada um: ${nP} Premium · ${nC} Clássico${nU ? ` · ${nU} sem informação` : ''}. Premium oferece parcelamento sem juros e paga tarifa maior; Clássico paga tarifa menor.`));
+      const rate = (fees?.hi || fees?.lo);
+      if (rate) {
+        const pct = x => x ? `${String(Math.round(x.pct * 100) / 100).replace('.', ',')}%` : '?';
+        const ref = econ.ship_ref ? ((v.mine || []).some(m => m.item_id === econ.ship_ref) ? 'o seu anúncio' : 'um anúncio deste catálogo') : '';
+        det.appendChild(el('div', { class: 'muted small cat-legend' },
+          `Tarifa do Mercado Livre neste catálogo: Clássico ${pct(rate.gold_special)} · Premium ${pct(rate.gold_pro)} do preço. ` +
+          (econ.ship_std != null ? `Frete que o vendedor paga por venda (referência: ${ref}): ${catBrl(econ.ship_std)}${econ.ship_full != null ? ` · no Full: ${catBrl(econ.ship_full)}` : ''}. ` : 'Frete não calculado: a coluna "Sobra" fica antes do frete. ') +
+          '"Sobra ≈" é uma estimativa por venda (preço − tarifa − frete); não inclui o custo do produto nem os impostos de cada vendedor. O estoque dos concorrentes vem do Mercado Livre em faixas.'));
+      }
       const wrap = el('div', { class: 'table-wrap cat-table-wrap' });
       const table = el('table', { class: 'table cat-table' });
-      table.appendChild(el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Preço'), el('th', {}, 'Vendedor'), el('th', {}, 'Vantagens'), el('th', {}, 'Anúncio'))));
+      table.appendChild(el('thead', {}, el('tr', {}, ...['#', 'Preço', 'Tipo', 'Sobra ≈', 'Estoque', 'Vendedor e reputação', 'Vantagens', 'Anúncio'].map(h => el('th', {}, h)))));
       const tb = el('tbody');
-      v.competitors.forEach((x, i) => {
-        const isW = w && x.item_id === w.item_id;
+      comps.forEach((x, i) => {
+        const isW = w && x.item_id === w.item_id, mi = x.mine ? (v.mine || []).find(m => m.item_id === x.item_id) : null;
         const tr = el('tr', { class: `${isW ? 'win' : ''} ${x.mine ? 'mine' : ''}` });
         tr.appendChild(el('td', {}, isW ? '🥇' : String(i + 1)));
         tr.appendChild(el('td', {}, el('strong', {}, catBrl(x.price)), x.original_price ? el('s', { class: 'muted small' }, ` ${catBrl(x.original_price)}`) : ''));
-        tr.appendChild(el('td', {}, x.mine ? el('span', { class: 'cat-chip ok' }, 'você') : sellerTag(sellers[x.seller_id], x.level)));
-        tr.appendChild(el('td', {}, perkChips(x)));
-        tr.appendChild(el('td', {}, el('a', { href: `https://produto.mercadolivre.com.br/${x.item_id.replace(/^MLB/, 'MLB-')}-_JM`, target: '_blank', rel: 'noopener' }, x.item_id)));
+        tr.appendChild(el('td', {}, typeChip(x) || el('span', { class: 'muted small', title: 'O Mercado Livre não informou o tipo deste anúncio' }, '—')));
+        // what is left: yours with your own numbers; theirs estimated with the same fee and your shipping
+        const typ = mi ? mi.listing_type : (ltGuess(x) === 'Premium' ? 'gold_pro' : 'gold_special');
+        const ship = mi ? mi.ship : x.free_shipping === false ? 0 : x.full && econ.ship_full != null ? econ.ship_full : econ.ship_std;
+        const n = catNet(mi ? (mi.current_price || x.price) : x.price, typ, fees, ship);
+        tr.appendChild(el('td', { class: 'cat-net', title: n ? `tarifa ${catBrl(n.fee)}${n.ship != null ? ` + frete ${catBrl(n.ship)}` : ' (frete não calculado)'}${!ltOf(x) && !mi ? ' · tipo não informado: calculado como Clássico' : ''}` : '' },
+          n ? `${mi ? '' : '≈ '}${catBrl(n.net ?? n.gross)}${n.net == null ? '*' : ''}` : '—'));
+        tr.appendChild(el('td', { title: mi ? 'Seu estoque exato' : 'O Mercado Livre mostra o estoque dos concorrentes por faixas' }, mi && mi.stock != null ? stockLabel(mi.stock, true) : stockLabel(x.available)));
+        tr.appendChild(el('td', {}, x.mine ? el('span', { class: 'cat-chip ok' }, 'você') : sellerTag(sellers[x.seller_id], x.level, true)));
+        tr.appendChild(el('td', {}, perkChips(x, false)));
+        tr.appendChild(el('td', {}, el('a', { href: itemUrl(x.item_id), target: '_blank', rel: 'noopener' }, x.item_id)));
         tb.appendChild(tr);
       });
       table.appendChild(tb); wrap.appendChild(table); det.appendChild(wrap);
-      if (v.total > v.competitors.length) det.appendChild(el('div', { class: 'muted small' }, `Mostrando os ${v.competitors.length} primeiros.`));
+      if (v.total > comps.length) det.appendChild(el('div', { class: 'muted small' }, `Mostrando os ${comps.length} primeiros.`));
     } else if (w) det.appendChild(el('div', { class: 'muted small' }, 'O Mercado Livre não informou a lista de concorrentes deste catálogo.'));
+    // open the listing you came to optimize
+    if (state.catFocus) {
+      const box = det.querySelector(`.catd-mine[data-item="${state.catFocus}"] details.catd-opt`);
+      if (box) { box.open = true; try { box.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* sem rolagem */ } }
+    }
   }
-  // what is left after Mercado Livre's fee at a price (Clássico / Premium)
-  async function catFees(box, price, cat) {
+  // ── optimizing one of your listings: what is left, price, improvements, AI ──
+  function catOptBlock(v, mi, prod) {
+    const d = el('details', { class: 'catd-opt' });
+    d.appendChild(el('summary', {}, '📈 Otimizar este anúncio — quanto sobra, mudar preço, o que melhora a posição e análise de IA'));
+    const facts = [mi.stock != null ? `estoque ${stockLabel(mi.stock, true)}` : '', mi.sold != null ? `${mi.sold} vendido(s)` : '',
+      mi.logistic_type ? `envio: ${LOGI[mi.logistic_type] || mi.logistic_type}` : '', mi.flex ? 'Flex ativo' : '', mi.mfg ? `prazo de disponibilidade: ${mi.mfg}` : '',
+      mi.item_status && mi.item_status !== 'active' ? `anúncio ${mi.item_status === 'paused' ? 'pausado' : mi.item_status}` : ''].filter(Boolean);
+    if (facts.length) d.appendChild(el('div', { class: 'muted small cat-opt-facts' }, facts.join(' · ')));
+    d.appendChild(catScenarioTable(v, mi));
+    d.appendChild(catDetailPriceEditor(v, mi, prod));
+    d.appendChild(catImprovements(v, mi, prod));
+    d.appendChild(catCostForm(v, mi));
+    d.appendChild(catAIBox(mi.item_id));
+    return d;
+  }
+  function catScenarioTable(v, mi) {
+    const wrap = el('div', { class: 'cat-scen' });
+    wrap.appendChild(el('div', { class: 'cat-scen-title' }, 'Quanto sobra por venda'));
+    const sc = mi.scenarios || [];
+    if (!sc.length) { wrap.appendChild(el('div', { class: 'muted small' }, 'Não consegui calcular a tarifa do Mercado Livre agora — atualize em alguns minutos.')); return wrap; }
+    const hasProfit = sc.some(s => s.profit != null);
+    const t = el('table', { class: 'table cat-scen-table' });
+    t.appendChild(el('thead', {}, el('tr', {}, ...['Situação', 'Preço', 'Tarifa ML', 'Frete', 'Sobra', ...(hasProfit ? ['Lucro'] : []), '1º lugar?'].map(h => el('th', {}, h)))));
+    const tb = el('tbody');
+    sc.forEach(s => {
+      const tr = el('tr', { 'data-key': s.key });
+      // data-label: on a phone each row becomes a small card
+      tr.append(el('td', {}, s.label), el('td', { 'data-label': 'Preço' }, catBrl(s.price), ' ', typeChip({ listing_type: s.type })), el('td', { 'data-label': 'Tarifa ML' }, `−${catBrl(s.fee)}`),
+        el('td', { 'data-label': 'Frete' }, s.ship == null ? '?' : s.ship ? `−${catBrl(s.ship)}` : 'comprador paga'), el('td', { 'data-label': 'Sobra' }, el('strong', {}, s.net == null ? '?' : catBrl(s.net))));
+      if (hasProfit) tr.appendChild(el('td', { 'data-label': 'Lucro', class: s.profit < 0 ? 'neg' : '' }, s.profit == null ? '—' : catBrl(s.profit)));
+      tr.appendChild(el('td', { 'data-label': '1º lugar?' }, s.wins === true ? '✅ sim' : s.wins === false ? 'não' : '?'));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    wrap.appendChild(el('div', { class: 'table-wrap' }, t));
+    // Clássico x Premium in plain words
+    const by = k => sc.find(s => s.key === k);
+    const nowS = by('now'), otherNow = by('other_now'), ptw = by('ptw'), otherPtw = by('other_ptw');
+    const lines = [];
+    if (nowS?.net != null && otherNow?.net != null) {
+      const d = Math.round((nowS.net - otherNow.net) * 100) / 100;
+      if (Math.abs(d) >= 0.01) lines.push(`No preço de hoje, como ${LT[otherNow.type]} sobrariam ${catBrl(Math.abs(d))} ${d > 0 ? 'a menos' : 'a mais'} por venda (tarifa ${d > 0 ? 'maior' : 'menor'}).`);
+    }
+    if (ptw?.net != null && otherPtw?.net != null) {
+      const d = Math.round((ptw.net - otherPtw.net) * 100) / 100;
+      lines.push(`Para ganhar o 1º lugar: como ${LT[ptw.type]} sobram ${catBrl(ptw.net)} (a ${catBrl(ptw.price)}); como ${LT[otherPtw.type]}, ${catBrl(otherPtw.net)} (a ${catBrl(otherPtw.price)}) — ${Math.abs(d) < 0.01 ? 'dá na mesma' : `o ${d > 0 ? LT[ptw.type] : LT[otherPtw.type]} deixa ${catBrl(Math.abs(d))} a mais por venda`}.`);
+    }
+    lines.push(`Sobra = preço − tarifa do Mercado Livre − frete que você paga.${hasProfit ? ' Lucro = sobra − custo do produto − imposto.' : ' Informe o custo do produto abaixo para ver o lucro.'}`);
+    lines.forEach(l => wrap.appendChild(el('div', { class: 'muted small' }, l)));
+    return wrap;
+  }
+  function catDetailPriceEditor(v, mi, prod) {
+    const box = el('div', { class: 'cat-pedit inline' });
+    const cur = mi.current_price || mi.price;
+    const input = el('input', { type: 'number', min: '0', step: '0.01', value: String(cur) });
+    const out = el('div', { class: 'cat-pedit-out muted small' });
+    const c = { listing_type: mi.listing_type, fees: v.econ?.fees, ship: mi.ship, cost: mi.cost, tax_pct: v.tax_pct, cat_min: mi.cat_min, price_to_win: mi.price_to_win, status_catalog: mi.status, current_price: cur };
+    const read = () => Math.round((Number(String(input.value).replace(',', '.')) || 0) * 100) / 100;
+    const show = () => { out.textContent = catPriceVerdict(read(), c); };
+    input.addEventListener('input', show); show();
+    const save = el('button', { class: 'btn green sm' }, 'Salvar preço');
+    save.onclick = async () => {
+      const to = read();
+      if (Math.abs(to - cur) < 0.005) { toast('É o mesmo preço de agora', 'warn'); return; }
+      save.disabled = true;
+      await catSetPrice(prod, cur, to, () => catOpenProduct(v.id, { fresh: true, focus: mi.item_id }), 'Mudar preço');
+      save.disabled = false;
+    };
+    box.append(el('div', { class: 'cat-scen-title' }, 'Mudar o preço (qualquer valor, ganhando ou não)'), el('label', { class: 'cat-pedit-row' }, el('span', {}, 'Novo preço (R$)'), input, save), out);
+    return box;
+  }
+  // everything that weighs in the catalog, with a button when it can be switched right here
+  function catImprovements(v, mi, prod) {
+    const box = el('div', { class: 'cat-impr' });
+    box.appendChild(el('div', { class: 'cat-scen-title' }, 'O que melhora a posição no catálogo'));
+    const ul = el('ul', { class: 'cat-impr-list' });
+    const bs = {}; (mi.boosts || []).forEach(b => { bs[b.id] = b; });
+    const sc = k => (mi.scenarios || []).find(s => s.key === k);
+    const act = (label, action, value, what) => {
+      const b = el('button', { class: 'btn dark sm' }, label);
+      b.onclick = () => catDoAction(v, mi, action, value, what, b);
+      return b;
+    };
+    const item = (cls, text, btn) => ul.appendChild(el('li', { class: cls }, el('span', {}, text), btn || ''));
+    const note = s => s?.status === 'opportunity' ? ' — ajudaria a ganhar' : s?.status === 'not_apply' ? ' — não conta neste catálogo' : s?.status === 'not_boosted' ? ' — não faz diferença neste catálogo' : '';
+    // Clássico x Premium (parcelamento sem juros)
+    const fi = bs.free_installments, nowS = sc('now'), otherNow = sc('other_now');
+    const diff = nowS?.net != null && otherNow?.net != null ? Math.abs(Math.round((nowS.net - otherNow.net) * 100) / 100) : null;
+    if (LT[mi.listing_type] === 'Premium')
+      item('ok', `Parcelamento sem juros: você tem (anúncio Premium)${fi?.status === 'opportunity' ? '' : note(fi)}.`, act('Mudar para Clássico', 'listing_type', 'gold_special',
+        `O anúncio passa a Clássico: tarifa menor${diff != null ? ` (no preço de hoje, sobram ~${catBrl(diff)} a mais por venda)` : ''}, mas sem parcelamento sem juros${fi?.status === 'boosted' ? ' — e isso ajuda a ganhar neste catálogo' : ''}. O Mercado Livre pode recusar a mudança.`));
+    else
+      item(fi?.status === 'opportunity' ? 'opp' : 'off', `Parcelamento sem juros (anúncio Premium): você não tem${note(fi)}.`, act('Mudar para Premium', 'listing_type', 'gold_pro',
+        `O anúncio passa a Premium, com parcelamento sem juros: tarifa maior${diff != null ? ` (no preço de hoje, sobram ~${catBrl(diff)} a menos por venda)` : ''}. O Mercado Livre pode recusar a mudança.`));
+    // same-day delivery: Mercado Envios Flex
+    const sd = bs.same_day_shipping;
+    if (mi.flex) item('ok', 'Entrega no mesmo dia (Mercado Envios Flex): ativa neste anúncio.', act('Desativar Flex', 'flex_off', null, 'O anúncio deixa de oferecer a entrega no mesmo dia pelo Flex.'));
+    else if (mi.logistic_type !== 'fulfillment' && sd?.status !== 'not_apply')
+      item(sd?.status === 'opportunity' ? 'opp' : 'off', `Entrega no mesmo dia (Mercado Envios Flex): você não tem${note(sd)}. Precisa ter o Flex ativo na sua conta do Mercado Livre.`,
+        act('Ativar Flex', 'flex_on', null, 'O anúncio passa a oferecer entrega no mesmo dia pelo Mercado Envios Flex — você (ou seu entregador) leva os pedidos da sua região no mesmo dia. Sua conta precisa ter o Flex ativo.'));
+    // Full: needs stock sent to Mercado Livre
+    const fu = bs.fulfillment;
+    if (mi.logistic_type === 'fulfillment') item('ok', 'Full: ativo neste anúncio.');
+    else if (fu && fu.status !== 'not_apply') item(fu.status === 'opportunity' ? 'opp' : 'off', `Envio pelo Full: você não tem${note(fu)}. Não dá para ligar por aqui: é preciso mandar estoque para o centro do Mercado Livre (no Mercado Livre: Vendas → Full).`);
+    const fs = bs.free_shipping;
+    if (fs?.status === 'opportunity') item('opp', 'Frete grátis: você não oferece — ajudaria a ganhar. Ative no anúncio pelo Mercado Livre (abaixo de R$ 79; acima disso ele já é obrigatório).');
+    const co = bs.shipping_collect;
+    if (co?.status === 'opportunity') item('opp', 'Coleta pelo Mercado Livre: ajudaria a ganhar. Peça a coleta nas preferências de envio da sua conta no Mercado Livre.');
+    (mi.boosts || []).filter(b => !['free_installments', 'same_day_shipping', 'fulfillment', 'free_shipping', 'shipping_collect'].includes(b.id) && b.status === 'opportunity')
+      .forEach(b => item('opp', `${b.description || b.id} — ajudaria a ganhar.`));
+    if (mi.mfg) item('opp', `Prazo de disponibilidade de ${mi.mfg}: anúncio com prazo perde força no catálogo.`, act('Remover prazo', 'mfg_remove', null, 'O anúncio deixa de ter prazo de disponibilidade. Só faça isso se você tem o produto pronto para enviar.'));
+    if (mi.item_status === 'paused') item('opp', 'O anúncio está pausado — pausado não disputa.', act('Reativar', 'activate', null, 'O anúncio volta a ficar ativo e a vender. Confira o estoque antes.'));
+    if (!ul.childElementCount) item('ok', 'O Mercado Livre não apontou nada a melhorar além do preço.');
+    box.appendChild(ul);
+    return box;
+  }
+  async function catDoAction(v, mi, action, value, what, btn) {
+    if (!await confirm('Mudar o anúncio no Mercado Livre', `${mi.item_id}: ${what}`, 'Confirmar')) return;
+    btn.disabled = true;
     try {
-      const r = await api(`/api/create/fees?price=${price.toFixed(2)}&category_id=${encodeURIComponent(cat)}`);
-      const c = r.find(x => x.listing_type_id === 'gold_special'), p = r.find(x => x.listing_type_id === 'gold_pro');
-      const parts = [c ? `~${catBrl(c.net)} no Clássico` : '', p ? `~${catBrl(p.net)} no Premium` : ''].filter(Boolean);
-      box.textContent = parts.length ? `A ${catBrl(price)} você receberia ${parts.join(' ou ')} (tarifa do ML; antes de impostos, frete e custo do produto).` : '';
-    } catch (e) { box.textContent = ''; }
+      const r = await api('/api/catalog/action', { method: 'POST', body: { item_id: mi.item_id, action, value } });
+      toast(`Feito: ${r.done}`, 'ok', 5000);
+      if (action === 'listing_type') { const p = state.products.find(x => x.id === mi.item_id); if (p) p.listing_type_id = value; }
+      catOpenProduct(v.id, { fresh: true, focus: mi.item_id });
+    } catch (e) { toast(e.message, 'err', 9000); btn.disabled = false; }
+  }
+  // cost and tax (optional): only to show the profit — recalculated right here
+  function catCostForm(v, mi) {
+    const box = el('div', { class: 'cat-cost' });
+    const num = x => Number(String(x).replace(',', '.')) || 0;
+    const cost = el('input', { type: 'number', min: '0', step: '0.01', placeholder: 'Ex.: 520,00', value: mi.cost ? String(mi.cost) : '' });
+    const tax = el('input', { type: 'number', min: '0', max: '50', step: '0.1', placeholder: 'Ex.: 6', value: v.tax_pct ? String(v.tax_pct) : '' });
+    const save = el('button', { class: 'btn ghost sm' }, 'Salvar e recalcular');
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        await api('/api/product', { method: 'POST', body: { item_id: mi.item_id, cat_cost: cost.value === '' ? '' : num(cost.value) } });
+        if (num(tax.value) !== (Number(v.tax_pct) || 0)) await api('/api/catalog/config', { method: 'POST', body: { tax_pct: num(tax.value) } });
+        mi.cost = num(cost.value); v.tax_pct = num(tax.value);
+        (mi.scenarios || []).forEach(s => { s.profit = s.net != null && mi.cost > 0 ? Math.round((s.net - mi.cost - s.price * v.tax_pct / 100) * 100) / 100 : null; });
+        const p = state.products.find(x => x.id === mi.item_id); if (p) p.cat_cost = mi.cost;
+        toast('Custo salvo', 'ok');
+        state.catFocus = mi.item_id;
+        catRenderDetail(v);
+      } catch (e) { toast(e.message, 'err'); save.disabled = false; }
+    };
+    box.append(el('div', { class: 'cat-scen-title' }, 'Para ver o lucro (opcional)'),
+      el('div', { class: 'cat-cost-row' }, el('label', {}, 'Custo do produto (R$)', cost), el('label', {}, 'Imposto sobre a venda (%) — vale para todos os anúncios', tax), save));
+    return box;
+  }
+  // AI analysis: right away with a cloud AI; with the agent on your PC it comes in a few minutes
+  function catAIBox(itemId) {
+    const box = el('div', { class: 'cat-ai' });
+    const btn = el('button', { class: 'btn blue sm' }, '🤖 Análise da IA: o que mudar para lucrar mais');
+    const out = el('div', { class: 'cat-ai-out hidden' });
+    btn.onclick = () => catAIRun(itemId, btn, out);
+    box.append(el('div', { class: 'cat-scen-title' }, 'Análise de IA'),
+      el('div', { class: 'muted small' }, 'A IA recebe os números desta tela (tarifa, frete, preço para ganhar, concorrentes e seus custos) e sugere as mudanças, mesmo que o anúncio não esteja ganhando.'), btn, out);
+    api(`/api/catalog/ai?item_id=${itemId}`).then(r => {
+      if (r.status === 'done') { catAIShow(out, r); btn.textContent = '🤖 Analisar de novo'; } else if (r.status === 'pending') catAIPoll(itemId, btn, out);
+    }).catch(() => { /* sem análise anterior */ });
+    return box;
+  }
+  async function catAIRun(itemId, btn, out) {
+    btn.disabled = true; btn.textContent = 'Analisando…';
+    out.classList.remove('hidden'); out.textContent = 'Juntando os números do catálogo e pedindo a análise…';
+    try {
+      const r = await api('/api/catalog/ai', { method: 'POST', body: { item_id: itemId } });
+      if (r.status === 'done') { catAIShow(out, r); btn.disabled = false; btn.textContent = '🤖 Analisar de novo'; return; }
+      catAIPoll(itemId, btn, out);
+    } catch (e) { out.textContent = e.message; btn.disabled = false; btn.textContent = '🤖 Tentar de novo'; }
+  }
+  function catAIPoll(itemId, btn, out) {
+    btn.disabled = true; btn.textContent = 'A IA do seu PC está analisando…';
+    out.classList.remove('hidden');
+    out.textContent = 'A análise foi para o agente de IA do seu PC. Leva de alguns segundos a alguns minutos — pode continuar usando o painel.';
+    const t0 = Date.now();
+    const tick = async () => {
+      if (!document.body.contains(out)) return; // left this screen
+      let r = null;
+      try { r = await api(`/api/catalog/ai?item_id=${itemId}`); } catch { /* tenta de novo */ }
+      if (r?.status === 'done') { catAIShow(out, r); btn.disabled = false; btn.textContent = '🤖 Analisar de novo'; return; }
+      if (r?.status === 'failed' || Date.now() - t0 > 11 * 60000) {
+        out.textContent = r?.error || 'A análise demorou demais. Confira se o agente está aberto no seu PC e tente de novo.';
+        btn.disabled = false; btn.textContent = '🤖 Tentar de novo'; return;
+      }
+      setTimeout(tick, 6000);
+    };
+    setTimeout(tick, 3000);
+  }
+  function catAIShow(out, r) {
+    out.classList.remove('hidden'); out.innerHTML = '';
+    out.appendChild(el('div', { class: 'cat-ai-text' }, r.text || ''));
+    out.appendChild(el('div', { class: 'muted small' }, `Análise de ${formatDate(r.at)}${r.model ? ` · ${r.model}` : ''}. A IA só pode usar os números desta tela — confira antes de mudar o anúncio.`));
   }
 
   // ════════════ CHAVES DE PRODUTO ════════════
@@ -3547,6 +4279,7 @@
   const SHIP_LABEL = { not_specified: 'Sem envio pelo ML (produto digital / combinar)', me2: 'Mercado Envios', me1: 'Mercado Envios 1', custom: 'Frete personalizado' };
 
   async function initCreate() {
+    api('/api/search/config').then(c => { const h = $('cr-ai-prov'); if (h) h.textContent = c.enabled ? `busca na web ligada (${c.provider === 'brave' ? 'Brave' : 'Google via Serper'})` : 'busca na web desligada — ligue em Configurações para buscar fotos no Google'; }).catch(() => {});
     if (!state.products.length) { try { state.products = await api('/api/products'); } catch (e) { /* lista vazia */ } }
     crSetMode(state.cr.mode);
     crRenderCopyList();
@@ -3728,7 +4461,7 @@
   }
 
   function crShowForm(on) {
-    ['cr-form', 'cr-photos-block', 'cr-attrs-block', 'cr-desc-block', 'cr-sender-block', 'cr-publish-block']
+    ['cr-ai-block', 'cr-form', 'cr-photos-block', 'cr-attrs-block', 'cr-desc-block', 'cr-sender-block', 'cr-publish-block']
       .forEach(id => $(id)?.classList.toggle('hidden', !on));
   }
 
@@ -3749,9 +4482,12 @@
 
   function crAttrInput(a, cur) {
     const wrap = el('label', { class: 'cr-attr' + (a.required ? ' req' : '') });
-    wrap.appendChild(el('span', { class: 'cr-attr-name' }, a.name + (a.required ? ' *' : '')));
+    wrap.appendChild(el('span', { class: 'cr-attr-name' }, a.name + (a.required ? ' *' : ''),
+      el('button', { type: 'button', class: 'cr-ai-one', title: 'Preencher este campo com IA', 'data-ai-attr': a.id }, '✨'),
+      el('span', { class: 'cr-src hidden', 'data-src-for': a.id })));
     let input;
     const vals = a.values || [];
+    const na = cur && String(cur.value_id) === '-1';
     if ((a.type === 'list' || a.type === 'boolean') && vals.length) {
       input = el('select', { 'data-attr': a.id, 'data-kind': 'select' });
       input.appendChild(el('option', { value: '' }, '— escolher —'));
@@ -3760,6 +4496,7 @@
         if (cur && (String(cur.value_id) === String(v.id) || (!cur.value_id && cur.value_name === v.name))) o.selected = true;
         input.appendChild(o);
       });
+      if (na) { const o = el('option', { value: '-1' }, 'Não se aplica'); o.selected = true; input.appendChild(o); }
     } else if (a.type === 'number_unit' && (a.units || []).length) {
       input = el('div', { class: 'cr-unit' });
       const num = el('input', { type: 'number', step: 'any', min: '0', 'data-attr': a.id, 'data-kind': 'num' });
@@ -3778,7 +4515,7 @@
         wrap.appendChild(dl);
         input.setAttribute('list', `dl-${a.id}`);
       }
-      if (cur) input.value = cur.value_name || (vals.find(v => String(v.id) === String(cur.value_id))?.name || '');
+      if (cur) input.value = na ? 'N/A' : (cur.value_name || (vals.find(v => String(v.id) === String(cur.value_id))?.name || ''));
     }
     wrap.appendChild(input);
     if (a.hint) wrap.appendChild(el('span', { class: 'muted small' }, a.hint));
@@ -3792,13 +4529,15 @@
       const id = inp.getAttribute('data-attr'), kind = inp.getAttribute('data-kind');
       const a = attrs.find(x => x.id === id);
       if (kind === 'select') {
-        if (inp.value) out.push({ id, value_id: inp.value, value_name: inp.selectedOptions[0]?.textContent || '' });
+        if (inp.value === '-1') out.push({ id, value_id: '-1', value_name: null });
+        else if (inp.value) out.push({ id, value_id: inp.value, value_name: inp.selectedOptions[0]?.textContent || '' });
       } else if (kind === 'num') {
         const u = document.querySelector(`[data-unit-for="${id}"]`);
         if (inp.value !== '') out.push({ id, value_name: `${inp.value} ${u?.value || ''}`.trim() });
       } else {
         const v = inp.value.trim();
         if (!v) return;
+        if (/^(n\/?a|não se aplica|nao se aplica)$/i.test(v)) { out.push({ id, value_id: '-1', value_name: null }); return; }
         const match = (a?.values || []).find(x => x.name.toLowerCase() === v.toLowerCase());
         out.push(match ? { id, value_id: match.id, value_name: match.name } : { id, value_name: v });
       }
@@ -4629,6 +5368,7 @@
     if ($('cr-sender-on')) $('cr-sender-on').checked = false;
     $('cr-cat-info').textContent = ''; $('cr-predict-list').innerHTML = '';
     crResult(null); crRenderPhotos(); crShowForm(false);
+    crAIReset();
   }
 
   function crAIBody(kind) {
@@ -4645,8 +5385,18 @@
     if (ta.value.trim() && !await confirm('Substituir descrição', 'A IA vai escrever uma nova descrição no lugar da atual.', 'Substituir')) return;
     const btn = $('btn-cr-ai-desc'); btn.disabled = true; btn.textContent = '✨ Escrevendo…';
     try {
-      const r = await api('/api/create/ai_text', { method: 'POST', body: crAIBody('description') });
-      ta.value = r.text || ''; crAutosave();
+      let text = '';
+      try { text = (await api('/api/create/ai_text', { method: 'POST', body: crAIBody('description') })).text || ''; }
+      catch (e) {
+        // the PC agent answers through the queue: same description, a little later (v6.35)
+        if (!/agente/i.test(e.message) || !state.cr.cat) throw e;
+        const g = await crAIGather(false).catch(() => state.cr.ai);
+        const r = await crAIFill({ category_id: state.cr.cat.id, title: $('cr-title').value.trim(), fields: [], current: {}, facts: crAIFacts(g), want_description: true, notes: $('cr-ai-notes')?.value || '' });
+        crAIStatus('');
+        if (!r.description) throw new Error(r.ai_error || 'a IA não devolveu uma descrição — tente de novo');
+        text = r.description;
+      }
+      ta.value = text; crAutosave();
       toast('Descrição sugerida — revise antes de publicar', 'ok');
     } catch (e) { toast(e.message, 'err', 7000); }
     finally { btn.disabled = false; btn.textContent = '✨ Escrever com IA'; }
@@ -4672,6 +5422,1126 @@
       });
     } catch (e) { toast(e.message, 'err', 7000); }
     finally { btn.disabled = false; btn.textContent = label; }
+  }
+
+  // ════════════ CRIAR ANÚNCIO — ASSISTENTE COM IA (v6.35) ════════════
+  // Fontes, nesta ordem: catálogo do Mercado Livre → a página que você colar
+  // (ou o site do fabricante achado na busca) → busca na web → a IA, só para o
+  // que faltar. Cada campo preenchido mostra de onde veio. Código de barras só
+  // entra se aparecer numa fonte (o Worker confere o dígito verificador).
+  state.cr.ai = { research: null, pages: [], key: '', productId: '', busy: false, cands: null, provider: '' };
+  const CR_SRC = { catalogo: ['catálogo ML', 'ok'], voce: ['você', 'ok'], pagina: ['página do produto', 'info'], web: ['web', 'info'], conhecimento: ['IA · confira', 'warn'], regra: ['confira', 'warn'] };
+  const CR_STORE_HOSTS = /(^|\.)(ebay|amazon|aliexpress|alibaba|shopee|magazineluiza|magalu|mercadolivre|mercadolibre|mlstatic|americanas|submarino|casasbahia|pontofrio|extra|kabum|shein|temu|olx|walmart|carrefour|netshoes|centauro|fastshop|zoom|buscape)\./i;
+  const crHost = u => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
+  function crGtinOk(s) {
+    s = String(s || '').replace(/\D/g, '');
+    if (![8, 12, 13, 14].includes(s.length) || /^0+$/.test(s)) return false;
+    const d = [...s].map(Number), check = d.pop();
+    let sum = 0; d.reverse().forEach((x, i) => { sum += x * (i % 2 === 0 ? 3 : 1); });
+    return (10 - sum % 10) % 10 === check;
+  }
+  function crGtinsNear(text) {
+    const out = [];
+    for (const m of String(text || '').matchAll(/(ean|gtin|upc|c[oó]d(?:igo|\.)?\s*(?:de\s*)?barras|barcode|c[oó]digo universal)[^0-9]{0,24}(\d[\d -]{6,18}\d)/gi)) {
+      const g = m[2].replace(/\D/g, ''); if (crGtinOk(g) && !out.includes(g)) out.push(g);
+    }
+    return out;
+  }
+  function crAIStatus(t, kind = '') { const s = $('cr-ai-status'); if (s) { s.textContent = t || ''; s.className = `small ${kind === 'err' ? 'opt-err' : 'muted'}`; } }
+  // current value of one technical-sheet field (text, number or option name)
+  function crAttrVal(id) {
+    const inp = document.querySelector(`#cr-attrs-block [data-attr="${id}"]`);
+    if (!inp) return '';
+    if (inp.getAttribute('data-kind') === 'select') return inp.value ? (inp.selectedOptions[0]?.textContent || '') : '';
+    return String(inp.value || '').trim();
+  }
+  const crAttrHas = id => !!crAttrVal(id);
+  const crAttrAuto = id => !!document.querySelector(`#cr-attrs-block [data-src-for="${id}"]:not(.hidden)`);
+  function crCurrentMap() { const m = {}; (state.cr.cat?.attributes || []).forEach(a => { const v = crAttrVal(a.id); if (v && !crAttrAuto(a.id)) m[a.id] = v; }); return m; }
+
+  // the product page, read here in the browser (the Worker only passes the HTML along)
+  async function crReadPage(u) {
+    const url = state.worker.replace(/\/$/, '') + `/api/create/fetch_page?url=${encodeURIComponent(u)}`;
+    let r;
+    try { r = await fetch(url, { headers: { 'X-Secret': state.secret } }); } catch (e) { throw new Error('Conexão falhou: ' + e.message); }
+    const text = await r.text();
+    if (!r.ok) { let d = {}; try { d = JSON.parse(text); } catch { /* texto */ } throw new Error(d.error || `HTTP ${r.status}`); }
+    let final = u; try { final = decodeURIComponent((r.headers && r.headers.get && r.headers.get('X-Final-Url')) || '') || u; } catch { /* mantém */ }
+    return crParsePage(text, final);
+  }
+  function crParsePage(html, url) {
+    const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    const abs = v => { try { return new URL(String(v || '').trim(), url).toString(); } catch { return ''; } };
+    const clean = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+    const txt = v => typeof v === 'string' ? v : (v && typeof v === 'object' ? String(v.name || v['@value'] || v.value || '') : String(v ?? ''));
+    const out = { url, domain: crHost(url), title: clean(doc.title).slice(0, 160), name: '', brand: '', model: '', mpn: '', gtins: [], images: [], specs: [], description: '', text: '' };
+    const addImg = i => { const a = abs(i); if (/^https?:\/\//i.test(a) && !out.images.includes(a) && !/\.(svg|gif)(\?|$)/i.test(a) && !/sprite|logo|icon|pixel|placeholder|blank/i.test(a)) out.images.push(a); };
+    const addG = g => { g = String(g || '').replace(/\D/g, ''); if (crGtinOk(g) && !out.gtins.includes(g)) out.gtins.push(g); };
+    const prods = [];
+    doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+      let j; try { j = JSON.parse(s.textContent); } catch { return; }
+      const walk = o => {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) { o.forEach(walk); return; }
+        if ([].concat(o['@type'] || []).some(t => /^(Product|ProductModel|IndividualProduct)$/i.test(String(t)))) prods.push(o);
+        ['@graph', 'mainEntity', 'itemListElement', 'item', 'hasVariant'].forEach(k => { if (o[k]) walk(o[k]); });
+      };
+      walk(j);
+    });
+    const p = prods[0];
+    if (p) {
+      out.name = clean(txt(p.name)).slice(0, 160);
+      out.brand = clean(txt(Array.isArray(p.brand) ? p.brand[0] : p.brand) || txt(p.manufacturer)).slice(0, 60);
+      out.model = clean(txt(p.model)).slice(0, 80);
+      out.mpn = clean(txt(p.mpn)).slice(0, 60);
+      ['gtin13', 'gtin', 'gtin12', 'gtin14', 'gtin8'].forEach(k => addG(txt(p[k])));
+      [].concat(p.image || []).forEach(x => addImg(typeof x === 'string' ? x : (x?.url || x?.contentUrl || '')));
+      out.description = clean(txt(p.description)).slice(0, 1500);
+      [].concat(p.additionalProperty || []).slice(0, 40).forEach(ap => { const k = clean(txt(ap?.name)), v = clean(`${txt(ap?.value)} ${ap?.unitText || ''}`); if (k && v) out.specs.push([k.slice(0, 60), v.slice(0, 120)]); });
+      if (p.color) out.specs.push(['Cor', clean(txt(p.color)).slice(0, 60)]);
+      for (const [k, n] of [['weight', 'Peso'], ['width', 'Largura'], ['height', 'Altura'], ['depth', 'Profundidade']]) {
+        const w = p[k]; if (w) out.specs.push([n, clean(typeof w === 'object' ? `${w.value ?? ''} ${w.unitText || w.unitCode || ''}` : txt(w)).slice(0, 40)]);
+      }
+    }
+    const meta = sel => [...doc.querySelectorAll(sel)].map(m => m.getAttribute('content') || '').filter(Boolean);
+    if (!out.name) out.name = clean(meta('meta[property="og:title"]')[0] || out.title).slice(0, 160);
+    if (!out.brand) out.brand = clean(meta('meta[property="product:brand"], meta[itemprop="brand"]')[0] || '').slice(0, 60);
+    meta('meta[itemprop="gtin13"], meta[itemprop="gtin"], meta[property="product:ean"], meta[property="product:upc"]').forEach(addG);
+    meta('meta[property="og:image"], meta[property="og:image:secure_url"], meta[itemprop="image"]').forEach(addImg);
+    if (!out.description) out.description = clean(meta('meta[property="og:description"], meta[name="description"]')[0] || '').slice(0, 800);
+    // spec tables and definition lists
+    doc.querySelectorAll('tr').forEach(tr => {
+      if (out.specs.length >= 60) return;
+      const c = tr.querySelectorAll('th,td');
+      if (c.length !== 2) return;
+      const k = clean(c[0].textContent), v = clean(c[1].textContent);
+      if (k && v && k.length <= 60 && v.length <= 160 && !out.specs.some(s => s[0] === k)) out.specs.push([k, v]);
+    });
+    doc.querySelectorAll('dt').forEach(dt => {
+      if (out.specs.length >= 60) return;
+      const dd = dt.nextElementSibling;
+      if (!dd || dd.tagName !== 'DD') return;
+      const k = clean(dt.textContent), v = clean(dd.textContent);
+      if (k && v && k.length <= 60 && v.length <= 160 && !out.specs.some(s => s[0] === k)) out.specs.push([k, v]);
+    });
+    // big product photos only
+    doc.querySelectorAll('img').forEach(img => {
+      if (out.images.length >= 20) return;
+      const w = Number(img.getAttribute('width')) || 0, h = Number(img.getAttribute('height')) || 0;
+      const src = img.getAttribute('data-zoom-image') || img.getAttribute('data-large') || img.getAttribute('data-src') || img.getAttribute('src');
+      if (Math.max(w, h) >= 500) addImg(src);
+    });
+    doc.querySelectorAll('script,style,noscript,nav,header,footer,aside').forEach(n => n.remove());
+    const body = clean(doc.body?.textContent || '');
+    out.text = body.slice(0, 3000);
+    crGtinsNear(body.slice(0, 60000)).forEach(addG);
+    out.images = out.images.slice(0, 20);
+    return out;
+  }
+
+  // catalog + pages + web, kept while the product and the category don't change
+  async function crAIGather(force) {
+    const ai = state.cr.ai;
+    const title = ($('cr-title')?.value || $('cr-predict-q')?.value || '').trim();
+    const typedGtin = ($('cr-ai-gtin')?.value || '').replace(/\D/g, '') || (crGtinOk(crAttrVal('GTIN')) ? crAttrVal('GTIN').replace(/\D/g, '') : '');
+    const link = ($('cr-ai-url')?.value || '').trim();
+    const key = [state.cr.cat?.id, title, typedGtin, link, ai.productId].join('|');
+    if (!force && ai.research && ai.key === key) return ai;
+    if (title.length < 3 && !typedGtin && !ai.productId) throw new Error('Escreva o título (ou o nome do produto) primeiro');
+    crAIStatus('Procurando o produto no catálogo do Mercado Livre…');
+    const res = await api('/api/create/research', { method: 'POST', body: { title, gtin: typedGtin, category_id: state.cr.cat?.id || '', product_id: ai.productId || '',
+      brand: crAttrAuto('BRAND') ? '' : crAttrVal('BRAND'), model: crAttrAuto('MODEL') ? '' : crAttrVal('MODEL') } });
+    // "não é este": the catalog match is ignored until you pick one or start another product
+    if (ai.skipCatalog && !ai.productId && res.catalog) res.catalog.chosen = null;
+    const pages = [];
+    const urls = [...new Set([link, res.web?.manufacturer?.url].filter(u => /^https?:\/\//i.test(u || '')))].slice(0, 2);
+    for (const u of urls) {
+      crAIStatus(`Lendo a página ${crHost(u)}…`);
+      try { pages.push(await crReadPage(u)); }
+      catch (e) { if (u === link) toast(`Não consegui ler a página: ${e.message}`, 'warn', 7000); }
+    }
+    Object.assign(ai, { research: res, pages, key, cands: null });
+    if (res.gtin_error) toast(res.gtin_error, 'warn', 8000);
+    crAIRenderCands();
+    return ai;
+  }
+  function crAIFacts(ai) {
+    const r = ai.research || {};
+    const gtins = [...(r.gtins || [])];
+    for (const pg of ai.pages || []) for (const g of pg.gtins || []) if (!gtins.some(x => x.gtin === g)) gtins.push({ gtin: g, source: 'pagina', url: pg.url });
+    return { catalog: r.catalog?.chosen || null, web: (r.web?.results || []).slice(0, 8), gtins,
+      pages: (ai.pages || []).map(p => ({ url: p.url, domain: p.domain, name: p.name || p.title, brand: p.brand, model: p.model, mpn: p.mpn, gtins: p.gtins,
+        specs: (p.specs || []).slice(0, 60), description: String(p.description || '').slice(0, 1500), text: String(p.text || '').slice(0, 3000) })) };
+  }
+  // "É este produto?" — the catalog match, or the options when it isn't clear
+  function crAIRenderCands() {
+    const box = $('cr-ai-cands'); if (!box) return;
+    box.innerHTML = '';
+    const r = state.cr.ai.research; if (!r) return;
+    const ch = r.catalog?.chosen;
+    if (ch) {
+      box.appendChild(el('div', { class: 'cr-ai-match' }, el('span', { class: 'cr-src ok' }, 'catálogo ML'),
+        el('span', {}, ` ${ch.name}${ch.min_price ? ` · menor preço no catálogo ${crBrl(ch.min_price)} (${ch.offers} vendedor(es))` : ''} `),
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { Object.assign(state.cr.ai, { productId: '', research: null, skipCatalog: true }); box.innerHTML = ''; toast('Ok — sem usar o catálogo. Clique em Preencher de novo.', 'ok'); } }, 'não é este')));
+      return;
+    }
+    const list = (r.catalog?.candidates || []).slice(0, 4);
+    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, 'Não achei este produto no catálogo do Mercado Livre — a ficha vem da página e da web.')); return; }
+    box.appendChild(el('div', { class: 'muted small' }, 'Achei estes produtos no catálogo do Mercado Livre. Se um deles for o seu, escolha para puxar a ficha oficial:'));
+    list.forEach(c => {
+      const row = el('div', { class: 'cr-ai-cand' });
+      if (/^https:\/\//.test(c.picture)) row.appendChild(el('img', { src: c.picture, alt: '', loading: 'lazy' }));
+      row.append(el('span', {}, c.name), el('button', { class: 'btn dark sm', type: 'button', onclick: () => { Object.assign(state.cr.ai, { productId: c.product_id, skipCatalog: false }); crAIFillAll(); } }, 'É este'));
+      box.appendChild(row);
+    });
+  }
+
+  // put one value in its field; returns true when something was filled
+  function crApplyValue(a, v, force) {
+    const inp = document.querySelector(`#cr-attrs-block [data-attr="${a.id}"]`);
+    if (!inp || !v) return false;
+    if (!force && crAttrHas(a.id) && !crAttrAuto(a.id)) return false;
+    const kind = inp.getAttribute('data-kind');
+    if (kind === 'select') {
+      if (v.na) {
+        if (![...inp.options].some(o => o.value === '-1')) inp.appendChild(el('option', { value: '-1' }, 'Não se aplica'));
+        inp.value = '-1';
+      } else {
+        const opt = [...inp.options].find(o => (v.value_id && o.value === String(v.value_id)) || (v.value_name && crFold(o.textContent) === crFold(v.value_name)));
+        if (!opt) return false;
+        inp.value = opt.value;
+      }
+    } else if (kind === 'num') {
+      if (v.na) return false;
+      const m = String(v.value_name || '').match(/^(-?[\d.]+)\s*(.*)$/);
+      if (!m) return false;
+      inp.value = m[1];
+      const u = document.querySelector(`[data-unit-for="${a.id}"]`);
+      if (u && m[2] && [...u.options].some(o => o.value === m[2])) u.value = m[2];
+    } else {
+      inp.value = v.na ? 'N/A' : String(v.value_name || '');
+      if (!inp.value) return false;
+    }
+    crMarkSrc(a.id, v);
+    return true;
+  }
+  function crMarkSrc(id, v) {
+    const b = document.querySelector(`#cr-attrs-block [data-src-for="${id}"]`);
+    if (!b) return;
+    const [label, cls] = CR_SRC[v.source] || CR_SRC.conhecimento;
+    const low = v.confidence === 'baixa' && cls === 'ok' ? 'warn' : (v.confidence === 'baixa' ? 'warn' : cls);
+    b.textContent = v.na ? `${label} · não se aplica` : label + (v.confidence === 'baixa' && !/confira/.test(label) ? ' · confira' : '');
+    b.className = `cr-src ${low}`;
+    b.title = [v.note, v.url ? `Fonte: ${v.url}` : '', v.confidence ? `Certeza: ${v.confidence}` : ''].filter(Boolean).join('\n');
+  }
+  function crClearSrc(id) { const b = document.querySelector(`#cr-attrs-block [data-src-for="${id}"]`); if (b) { b.className = 'cr-src hidden'; b.textContent = ''; b.title = ''; } }
+  // the answer of /api/create/ai_fill on the form
+  function crApplyAI(r, { force = false, only = null } = {}) {
+    const attrs = state.cr.cat?.attributes || [];
+    let n = 0;
+    const gtinFilled = () => crAttrHas('GTIN');
+    for (const [id, v] of Object.entries(r.values || {})) {
+      if (only && id !== only) continue;
+      if (id === 'EMPTY_GTIN_REASON' && gtinFilled()) continue;
+      const a = attrs.find(x => x.id === id);
+      if (a && crApplyValue(a, v, force || crAttrAuto(id))) n++;
+    }
+    // a barcode arrived: the automatic "no barcode" reason goes away
+    if (gtinFilled() && crAttrAuto('EMPTY_GTIN_REASON')) { const s = document.querySelector('#cr-attrs-block [data-attr="EMPTY_GTIN_REASON"]'); if (s) s.value = ''; crClearSrc('EMPTY_GTIN_REASON'); }
+    if (r.title && !only) {
+      const t = $('cr-title');
+      if (t && !t.value.trim()) { t.value = r.title.slice(0, t.maxLength > 0 ? t.maxLength : 60); crTitleCount(); n++; }
+    }
+    if (r.description && !only) { const d = $('cr-desc'); if (d && !d.value.trim()) { d.value = r.description; n++; } }
+    state.cr.ai.lastRejected = r.rejected || [];
+    return n;
+  }
+  async function crAIPoll(jobId) {
+    for (let i = 0; i < 130; i++) {
+      await new Promise(res => setTimeout(res, i < 5 ? 3000 : 5000));
+      const r = await api(`/api/create/ai_fill?job=${encodeURIComponent(jobId)}`);
+      if (!r.pending) return r;
+    }
+    return { done: true, ai_error: 'A IA do seu PC demorou demais.' };
+  }
+  async function crAIFill(body) {
+    let r = await api('/api/create/ai_fill', { method: 'POST', body });
+    state.cr.ai.provider = r.provider || state.cr.ai.provider;
+    if (r.pending) {
+      const pre = r;
+      crApplyAI(pre, { force: false, only: body.fields?.length === 1 ? body.fields[0] : null });
+      crAIStatus('A IA do seu PC está preenchendo o resto… (pode levar alguns minutos — deixe o agente aberto)');
+      const late = await crAIPoll(r.job_id);
+      r = { ...late, values: { ...(late.values || {}) } };
+      for (const [k, v] of Object.entries(pre.values || {})) if (!r.values[k] || v.source !== 'regra') r.values[k] = v;
+      if (r.values.GTIN && r.values.EMPTY_GTIN_REASON?.source === 'regra') delete r.values.EMPTY_GTIN_REASON;
+    }
+    return r;
+  }
+
+  async function crAIFillAll() {
+    const ai = state.cr.ai, cat = state.cr.cat;
+    if (!cat) { toast('Escolha a categoria primeiro', 'warn'); return; }
+    if (ai.busy) return;
+    const btn = $('btn-cr-ai-all');
+    ai.busy = true; if (btn) { btn.disabled = true; btn.textContent = '✨ Preenchendo…'; }
+    $('cr-ai-summary').innerHTML = '';
+    try {
+      const g = await crAIGather(false);
+      const fields = (cat.attributes || []).filter(a => !crAttrHas(a.id) || crAttrAuto(a.id)).map(a => a.id);
+      const title = $('cr-title').value.trim(), desc = $('cr-desc').value.trim();
+      crAIStatus('Preenchendo a ficha técnica…');
+      const r = await crAIFill({ category_id: cat.id, title: title || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(), facts: crAIFacts(g),
+        want_title: !title, want_description: !desc, notes: $('cr-ai-notes')?.value || '' });
+      crApplyAI(r);
+      // what was filled in "Mais características" must be visible to be checked
+      const more = $('cr-attrs-more')?.closest('details');
+      if (more && more.querySelector('.cr-src:not(.hidden)')) more.open = true;
+      if (r.ai_error) toast(`IA: ${r.ai_error}`, 'warn', 9000);
+      let photos = 0, cands = [];
+      if (!state.cr.pictures.length) {
+        crAIStatus('Procurando fotos do produto…');
+        cands = await crPhotoCandidates();
+        const max = Math.min(10, cat.settings?.max_pictures_per_item || 10);
+        const pick = cands.filter(c => c.safe && !c.small).slice(0, Math.min(6, max));
+        if (pick.length) photos = await crImportPhotos(pick);
+        if (cands.length > pick.length) crPhotoFinderRender(cands);
+      }
+      crPriceHint();
+      crAISummary(r, photos, cands);
+      crAIStatus('');
+    } catch (e) { crAIStatus(e.message, 'err'); toast(e.message, 'err', 8000); }
+    finally {
+      ai.busy = false; if (btn) { btn.disabled = false; btn.textContent = '✨ Preencher tudo com IA'; }
+      crOnEdit(); crAutosave();
+    }
+  }
+  function crAISummary(r, photos, cands) {
+    const box = $('cr-ai-summary'); if (!box) return;
+    box.innerHTML = '';
+    const by = {};
+    for (const v of Object.values(r.values || {})) by[v.source] = (by[v.source] || 0) + 1;
+    const parts = [];
+    if (by.catalogo) parts.push(`${by.catalogo} do catálogo do ML`);
+    if (by.pagina) parts.push(`${by.pagina} da página do produto`);
+    if (by.web) parts.push(`${by.web} da web`);
+    if (by.conhecimento) parts.push(`${by.conhecimento} pela IA (amarelos: confira)`);
+    if (by.voce) parts.push(`${by.voce} do que você digitou`);
+    const missing = (state.cr.cat?.attributes || []).filter(a => a.required && !crAttrHas(a.id)).map(a => a.name);
+    const lines = [];
+    lines.push(`✓ Campos preenchidos: ${parts.length ? parts.join(', ') : 'nenhum'}.`);
+    if (photos) lines.push(`✓ ${photos} foto(s) adicionada(s) do catálogo/fabricante.`);
+    else if (cands.length) lines.push('Fotos: escolha abaixo, em "Fotos" (as de lojas e de outros sites não entram sozinhas).');
+    if ((r.rejected || []).length) lines.push(`Descartei: ${r.rejected.map(x => `${x.name} (${x.reason})`).join('; ')}.`);
+    if (missing.length) lines.push(`Falta preencher à mão (obrigatório): ${missing.join(', ')}.`);
+    lines.forEach(l => box.appendChild(el('div', { class: /^✓/.test(l) ? '' : 'muted' }, l)));
+  }
+  async function crAIOne(id, btn) {
+    const cat = state.cr.cat; if (!cat) return;
+    const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
+    try {
+      const g = await crAIGather(false);
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [id], current: {}, facts: crAIFacts(g) });
+      const n = crApplyAI(r, { force: true, only: id });
+      const rej = (r.rejected || []).find(x => x.id === id);
+      if (!n) toast(rej ? `Não preenchi: ${rej.reason}` : r.ai_error ? `IA: ${r.ai_error}` : 'Nenhuma fonte trouxe esse dado — preencha à mão', 'warn', 7000);
+      crAIStatus('');
+      crOnEdit(); crAutosave();
+    } catch (e) { toast(e.message, 'err', 7000); crAIStatus(''); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  }
+  async function crAITitleMain(btn) {
+    const cat = state.cr.cat; if (!cat) { toast('Escolha a categoria primeiro', 'warn'); return; }
+    const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
+    try {
+      const g = await crAIGather(false);
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [], current: crCurrentMap(), facts: crAIFacts(g), want_title: true });
+      if (!r.title) { toast(r.ai_error ? `IA: ${r.ai_error}` : 'A IA não trouxe um título — tente de novo', 'warn', 7000); return; }
+      const t = $('cr-title');
+      if (t.value.trim() && t.value.trim() !== r.title && !await confirm('Trocar o título', `Sugestão da IA: "${r.title}"`, 'Usar este')) return;
+      t.value = r.title; crTitleCount(); crOnEdit(); crAutosave();
+      crAIStatus('');
+    } catch (e) { toast(e.message, 'err', 7000); crAIStatus(''); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  }
+  // the catalog's lowest price, as a reference next to the price
+  function crPriceHint() {
+    const box = $('cr-price-hint'); if (!box) return;
+    box.innerHTML = '';
+    const ch = state.cr.ai.research?.catalog?.chosen;
+    if (!ch?.min_price) return;
+    box.append(el('span', {}, `Referência: o menor preço deste produto no catálogo do ML é ${crBrl(ch.min_price)} (${ch.offers} vendedor(es)). `),
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { const p = $('cr-price'); p.value = String(ch.min_price); $('cr-fmt-classic').checked = true; crFormatUI(); crFees(); crOnEdit(); } }, `Usar ${crBrl(ch.min_price)} no Clássico`));
+  }
+
+  // ── Photos: catalog and maker first; shop/other photos only with your click ──
+  async function crPhotoCandidates() {
+    const ai = await crAIGather(false);
+    const r = ai.research || {}, ch = r.catalog?.chosen;
+    const brand = crFold(crAttrVal('BRAND') || ch?.attributes?.find(a => a.id === 'BRAND')?.value_name || ai.pages.find(p => p.brand)?.brand || '').replace(/[^a-z0-9]/g, '');
+    const model = crAttrVal('MODEL') || ch?.attributes?.find(a => a.id === 'MODEL')?.value_name || ai.pages.find(p => p.model)?.model || '';
+    const cands = [];
+    const kindOf = host => brand.length >= 3 && host.replace(/[^a-z0-9]/g, '').includes(brand) ? 'maker' : CR_STORE_HOSTS.test(host) ? 'store' : 'other';
+    const add = (url, x) => {
+      if (!/^https?:\/\//i.test(url || '') || cands.some(c => c.url === url) || cands.length >= 40) return;
+      const small = x.w && x.h ? Math.max(x.w, x.h) < 500 : false;
+      cands.push({ url, thumb: x.thumb || url, page: x.page || '', host: x.host || crHost(x.page || url), kind: x.kind, safe: x.kind === 'catalog' || x.kind === 'maker', small, w: x.w || null, h: x.h || null });
+    };
+    (ch?.pictures || []).forEach(u => add(u, { kind: 'catalog', host: 'catálogo do Mercado Livre' }));
+    for (const p of ai.pages || []) (p.images || []).forEach(u => add(u, { kind: kindOf(p.domain), page: p.url, host: p.domain }));
+    if (r.search_enabled !== false) {
+      const q = [crAttrVal('BRAND') || ch?.attributes?.find(a => a.id === 'BRAND')?.value_name || '', model].filter(Boolean).join(' ') || ch?.name || $('cr-title').value.trim();
+      try {
+        const s = await api('/api/create/image_search', { method: 'POST', body: { q } });
+        if (s.error) toast(`Busca de fotos: ${s.error}`, 'warn', 6000);
+        for (const x of s.images || []) add(x.url, { kind: kindOf(x.domain || crHost(x.page)), thumb: x.thumb, page: x.page, host: x.domain, w: x.w, h: x.h });
+      } catch (e) { /* the search is optional */ }
+    }
+    ai.cands = cands;
+    return cands;
+  }
+  const CR_KIND = { catalog: ['Catálogo ML', 'ok', 'Foto do catálogo do Mercado Livre: pode usar.'], maker: ['Fabricante', 'ok', 'Foto do site da marca. Revendedores costumam usar; marcas com proteção de propriedade intelectual podem denunciar quem não é autorizado.'],
+    store: ['Loja/vendedor', 'bad', 'Foto de outro vendedor ou loja (eBay, Amazon, lojas…): é dele, pode gerar denúncia de direito autoral e infração na sua conta. Use só se tiver autorização.'],
+    other: ['Outro site', 'warn', 'Foto de outro site: confira se você pode usar antes.'] };
+  function crPhotoFinderRender(cands) {
+    const box = $('cr-photo-finder'); if (!box) return;
+    box.innerHTML = '';
+    box.classList.remove('hidden');
+    const list = (cands || []).filter(c => !state.cr.pictures.some(p => p.src === c.url));
+    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, state.cr.ai.research?.search_enabled === false ? 'Não achei fotos no catálogo nem na página. Para procurar no Google Imagens, configure a busca na web em Configurações.' : 'Não achei fotos deste produto.')); return; }
+    box.appendChild(el('div', { class: 'muted small cr-pf-head' }, 'Verde = pode usar. Vermelho = foto de outro vendedor (risco de denúncia). As fotos vão para o Mercado Livre convertidas em JPG.'));
+    const grid = el('div', { class: 'cr-pf-grid' });
+    list.forEach(c => {
+      const [label, cls, tip] = CR_KIND[c.kind] || CR_KIND.other;
+      const cb = el('input', { type: 'checkbox', 'data-pf': c.url });
+      cb.checked = false;
+      const card = el('label', { class: `cr-pf-item ${cls}`, title: tip },
+        el('img', { src: /^https:\/\//.test(c.thumb) ? c.thumb : c.url, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
+        el('span', { class: 'cr-pf-meta' }, cb, el('span', { class: `cr-src ${cls}` }, label)),
+        el('span', { class: 'muted small cr-pf-host' }, `${c.host}${c.w && c.h ? ` · ${c.w}×${c.h}` : ''}${c.small ? ' · pequena' : ''}`));
+      grid.appendChild(card);
+    });
+    const add = el('button', { class: 'btn green sm', type: 'button', onclick: async () => {
+      const urls = [...grid.querySelectorAll('input[data-pf]:checked')].map(x => x.getAttribute('data-pf'));
+      const pick = list.filter(c => urls.includes(c.url));
+      if (!pick.length) { toast('Marque as fotos que quer usar', 'warn'); return; }
+      const risky = pick.filter(c => c.kind === 'store');
+      if (risky.length && !await confirm('Fotos de outros vendedores', `${risky.length} foto(s) marcada(s) são de lojas ou de outros vendedores. Usar foto de outra pessoa sem autorização pode gerar denúncia de direito autoral e infração na sua conta. Usar mesmo assim?`, 'Usar mesmo assim')) return;
+      add.disabled = true;
+      const n = await crImportPhotos(pick);
+      add.disabled = false;
+      if (n) { toast(`${n} foto(s) adicionada(s)`, 'ok'); crPhotoFinderRender(state.cr.ai.cands); }
+    } }, 'Adicionar as marcadas');
+    box.append(grid, el('div', { class: 'toolbar', style: 'margin-top:8px' }, add, el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { box.classList.add('hidden'); box.innerHTML = ''; } }, 'Fechar')));
+  }
+  async function crPhotoFinder() {
+    if (!state.cr.cat) { toast('Escolha a categoria primeiro', 'warn'); return; }
+    const btn = $('btn-cr-photo-find'), label = btn.textContent;
+    btn.disabled = true; btn.textContent = '🔎 Procurando…';
+    try { crPhotoFinderRender(await crPhotoCandidates()); crAIStatus(''); }
+    catch (e) { toast(e.message, 'err', 7000); crAIStatus(''); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  }
+  // photo from another site → bytes through the Worker → JPEG here → Mercado Livre
+  async function crImportPhotos(list) {
+    const max = Math.min(10, state.cr.cat?.settings?.max_pictures_per_item || 10);
+    let n = 0;
+    for (const c of list) {
+      if (state.cr.pictures.length >= max) { toast(`Máximo de ${max} fotos`, 'warn'); break; }
+      const slot = { id: '', url: '', uploading: true, src: c.url };
+      state.cr.pictures.push(slot); crRenderPhotos();
+      try {
+        const r = await fetch(state.worker.replace(/\/$/, '') + `/api/create/image_proxy?url=${encodeURIComponent(c.url)}`, { headers: { 'X-Secret': state.secret } });
+        if (!r.ok) { let d = {}; try { d = await r.json(); } catch { /* binário */ } throw new Error(d.error || `HTTP ${r.status}`); }
+        const blob = await r.blob();
+        const { blob: jpg, small } = await crResize(blob);
+        if (small) toast('Uma das fotos é pequena (menos de 500 px) — pode ficar sem zoom no anúncio', 'warn', 5000);
+        const fd = new FormData();
+        fd.append('file', jpg, 'foto.jpg');
+        const up = await api('/api/create/picture', { method: 'POST', body: fd });
+        slot.id = up.id; slot.url = up.url; slot.uploading = false; n++;
+      } catch (e) {
+        state.cr.pictures.splice(state.cr.pictures.indexOf(slot), 1);
+        toast(`Foto de ${c.host}: ${e.message}`, 'warn', 6000);
+      }
+      crRenderPhotos(); crAutosave();
+    }
+    return n;
+  }
+
+  // ── Busca na web (Configurações) ──
+  async function loadSearchCfg() {
+    try {
+      const c = await api('/api/search/config');
+      if ($('search-provider')) $('search-provider').value = c.provider || 'serper';
+      const s = $('search-status');
+      if (s) s.textContent = c.has_key ? `Chave salva (${c.key_hint}) — ${c.enabled ? 'busca ligada' : 'busca desligada'}.` : 'Sem chave: o assistente usa só o catálogo do ML e a página que você colar.';
+    } catch (e) { /* tela abre mesmo assim */ }
+  }
+  function wireSearchHandlers() {
+    bind('btn-search-save', 'click', async () => {
+      try {
+        const key = ($('search-key')?.value || '').trim();
+        await api('/api/search/config', { method: 'POST', body: { provider: $('search-provider')?.value || 'serper', ...(key ? { api_key: key } : {}), enabled: true } });
+        if ($('search-key')) $('search-key').value = '';
+        toast('Busca na web salva', 'ok'); loadSearchCfg();
+      } catch (e) { toast(e.message, 'err', 7000); }
+    });
+    bind('btn-search-test', 'click', async () => {
+      const s = $('search-status');
+      try { const r = await api('/api/search/test', { method: 'POST' }); if (s) s.textContent = `✓ Funcionando — ${r.results} resultado(s). Ex.: ${r.first}`; }
+      catch (e) { if (s) s.textContent = `✗ ${e.message}`; }
+    });
+    bind('btn-search-del', 'click', async () => {
+      if (!await confirm('Remover chave', 'O assistente volta a usar só o catálogo do ML e a página que você colar.', 'Remover')) return;
+      try { await api('/api/search/config', { method: 'POST', body: { remove_key: true } }); toast('Chave removida', 'ok'); loadSearchCfg(); } catch (e) { toast(e.message, 'err'); }
+    });
+    bind('btn-cr-ai-all', 'click', crAIFillAll);
+    bind('btn-cr-photo-find', 'click', crPhotoFinder);
+    bind('btn-cr-ai-title1', 'click', e => crAITitleMain(e.currentTarget));
+    const root = $('cr-attrs-block');
+    if (root) {
+      root.addEventListener('click', e => { const b = e.target.closest('[data-ai-attr]'); if (b) { e.preventDefault(); crAIOne(b.getAttribute('data-ai-attr'), b); } });
+      // typing in a field: it is yours now, the source badge goes away
+      // (the assistant fills the fields without firing events, so any event here is you)
+      const mine = e => { const w = e.target.closest('.cr-attr'); const inp = w?.querySelector('[data-attr]'); if (inp && !e.target.closest('[data-ai-attr]')) crClearSrc(inp.getAttribute('data-attr')); };
+      root.addEventListener('input', mine); root.addEventListener('change', mine);
+    }
+  }
+
+  function crAIReset() {
+    state.cr.ai = { research: null, pages: [], key: '', productId: '', busy: false, cands: null, provider: '' };
+    ['cr-ai-cands', 'cr-ai-summary', 'cr-price-hint'].forEach(id => { const b = $(id); if (b) b.innerHTML = ''; });
+    crAIStatus('');
+    const pf = $('cr-photo-finder'); if (pf) { pf.innerHTML = ''; pf.classList.add('hidden'); }
+    ['cr-ai-url', 'cr-ai-gtin'].forEach(id => { if ($(id)) $(id).value = ''; });
+  }
+
+  // ════════════ OTIMIZADOR (v6.35) — fase 1: só sugere ════════════
+  // As contas rodam aqui no navegador, com os números do Mercado Livre: o que
+  // sobra de cada venda (tarifa + frete), o custo que você cadastrou e as vendas
+  // dos últimos 28 dias. O critério é o lucro do mês — não ganhar tudo.
+  state.opt = { cfg: null, ov: null, det: {}, sales: {}, recs: [], dont: [], rows: { parados: [], catalogo: [], precos: [], qualidade: [] },
+    tab: 'acoes', running: false, at: 0, hist: null, costs: null, partial: '' };
+  const OPT_TABS = [['acoes', 'Ações'], ['naofaca', 'Não faça'], ['parados', 'Parados'], ['catalogo', 'Catálogo'], ['precos', 'Preços do ML'],
+    ['qualidade', 'Qualidade'], ['custos', 'Custos'], ['ajustes', 'Ajustes']];
+  const OPT_HIDE_KEY = 'mlas_opt_hide';
+  const optBrl = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const optPct = v => `${(Math.round(Number(v || 0) * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+  const optN1 = v => (Math.round(Number(v || 0) * 10) / 10).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  const optR2 = v => Math.round(Number(v || 0) * 100) / 100;
+  const optDay = n => new Date(Date.now() - 3 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  const SUB_STATUS_PT = { out_of_stock: 'sem estoque', forbidden: 'proibido pelas políticas', held: 'retido pelo ML', suspended: 'suspenso', waiting_for_patch: 'esperando correção',
+    warning: 'com alerta', freezed: 'congelado', picture_download_pending: 'foto ainda carregando', deleted: 'excluído' };
+  const OPT_REP_CLS = { '5_green': 'ok', '4_light_green': 'ok', '3_yellow': 'warn', '2_orange': 'bad', '1_red': 'bad' };
+
+  function initOptimizer() {
+    optRenderTabs();
+    if (!state.opt.cfg) api('/api/opt/config').then(c => { state.opt.cfg = c; if (['ajustes'].includes(state.opt.tab)) optRenderBody(); }).catch(() => {});
+    if (!state.opt.at) {
+      api('/api/opt/last').then(l => { if (l && l.at && !state.opt.at) $('opt-when').textContent = `Última análise salva: ${new Date(l.at).toLocaleString('pt-BR')} — clique em Analisar para ver os detalhes.`; }).catch(() => {});
+      optRenderKpis(); optRenderBody();
+    }
+  }
+  function wireOptimizerHandlers() {
+    bind('btn-opt-run', 'click', optRun);
+  }
+  function optStatus(t, kind = '') { const s = $('opt-status'); if (s) { s.textContent = t || ''; s.className = `small ${kind === 'err' ? 'opt-err' : 'muted'}`; } }
+  function optProgress(f) {
+    const box = $('opt-progress'), fill = $('opt-progress-fill');
+    if (!box || !fill) return;
+    box.classList.toggle('hidden', f == null);
+    if (f != null) fill.style.width = `${Math.round(Math.max(0.02, Math.min(1, f)) * 100)}%`;
+  }
+
+  // last 28 days of orders (the same source as Estatísticas), one window
+  async function optOrders(days) {
+    const from = optDay(days - 1), to = optDay(0), out = [];
+    let offset = 0;
+    for (let g = 0; g < 60; g++) {
+      const r = await api(`/api/analytics/orders?from=${from}&to=${to}&offset=${offset}`);
+      out.push(...(r.orders || []));
+      if (r.next_offset == null) break;
+      offset = r.next_offset;
+    }
+    const seen = new Set();
+    return out.filter(o => { const k = String(o.id); if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  // units per listing: last 7 days, the 7 before and 28 days (paid orders only)
+  function optSalesBy(orders) {
+    const now = Date.now(), d7 = now - 7 * 86400000, d14 = now - 14 * 86400000;
+    const by = {};
+    for (const o of orders || []) {
+      if (!['paid', 'partially_refunded'].includes(o.st)) continue;
+      for (const it of o.it || []) {
+        const s = by[it.id] = by[it.id] || { u7: 0, up7: 0, u28: 0, rev28: 0, title: it.t };
+        const q = Number(it.q) || 1;
+        s.u28 += q; s.rev28 += q * (Number(it.p) || 0);
+        if (o.d >= d7) s.u7 += q; else if (o.d >= d14) s.up7 += q;
+      }
+    }
+    return by;
+  }
+  // details from the Worker in small batches; a batch that hit the subrequest limit comes back as "pending"
+  async function optDetails(part, ids, size, done, total) {
+    const det = state.opt.det;
+    let queue = [...ids];
+    while (queue.length) {
+      const batch = queue.splice(0, size);
+      let r;
+      try { r = await api('/api/opt/details', { method: 'POST', body: { ids: batch, parts: [part] } }); }
+      catch (e) {
+        if (e.status === 429 || e.data?.rate_limited) { const err = new Error('O Mercado Livre pediu uma pausa no meio da análise. O que já foi lido aparece abaixo — clique em Analisar de novo em alguns minutos.'); err.partial = true; throw err; }
+        throw e;
+      }
+      for (const [id, v] of Object.entries(r.results || {})) det[id] = { ...(det[id] || {}), ...v };
+      if (r.pending?.length) queue = [...r.pending, ...queue];
+      done.n += batch.length - (r.pending?.length || 0);
+      optProgress(0.25 + 0.7 * Math.min(1, done.n / Math.max(1, total)));
+      if (r.rate_limited) { const err = new Error('O Mercado Livre pediu uma pausa no meio da análise. O que já foi lido aparece abaixo — clique em Analisar de novo em alguns minutos.'); err.partial = true; throw err; }
+    }
+  }
+  async function optRun() {
+    const o = state.opt;
+    if (o.running) return;
+    o.running = true; o.partial = '';
+    const btn = $('btn-opt-run'); if (btn) { btn.disabled = true; btn.textContent = 'Analisando…'; }
+    optProgress(0.02); optStatus('Lendo a reputação e o que está esperando por você…');
+    try {
+      o.cfg = await api('/api/opt/config');
+      o.ov = await api('/api/opt/overview');
+      optProgress(0.1); optStatus('Lendo os seus anúncios…');
+      state.products = await api('/api/products');
+      optProgress(0.16); optStatus('Lendo as vendas dos últimos 28 dias…');
+      o.sales = optSalesBy(await optOrders(28));
+      o.det = {};
+      const act = state.products.filter(p => p.listing_status === 'active');
+      const sold = id => o.sales[id]?.u28 || 0;
+      const problems = o.ov.problems || [];
+      const econIds = [...new Set([...act.filter(p => sold(p.id) > 0 || p.catalog_listing).map(p => p.id), ...(o.ov.refs?.ids || []), ...problems.filter(x => sold(x.id) > 0).map(x => x.id)])].slice(0, 120);
+      const plan = [
+        ['visits', [...new Set([...act.map(p => p.id), ...Object.keys(o.sales)])].slice(0, 200), 50],
+        ['econ', econIds, 12],
+        ['catalog', act.filter(p => p.catalog_listing).map(p => p.id).slice(0, 40), 12],
+        ['refs', (o.ov.refs?.ids || []).slice(0, 60), 12],
+        ['moderation', problems.filter(x => ['inactive', 'under_review'].includes(x.status)).map(x => x.id).slice(0, 60), 12],
+        ['quality', [...act].sort((a, b) => sold(b.id) - sold(a.id)).slice(0, 40).map(p => p.id), 12],
+      ].filter(([, ids]) => ids.length);
+      const total = plan.reduce((s, [, ids]) => s + ids.length, 0), done = { n: 0 };
+      const LBL = { visits: 'visitas', econ: 'tarifas, frete e custos', catalog: 'catálogos', refs: 'sugestões de preço do ML', moderation: 'motivos das inativações', quality: 'qualidade dos anúncios' };
+      optProgress(0.25);
+      for (const [part, ids, size] of plan) { optStatus(`Lendo ${LBL[part]}…`); await optDetails(part, ids, size, done, total); }
+      o.hist = await api('/api/opt/history?days=28').catch(() => null);
+      o.at = Date.now();
+      optBuild();
+      optStatus('');
+      api('/api/opt/save', { method: 'POST', body: {
+        actions: o.recs.slice(0, 12).map(r => ({ title: r.title, impact: r.impactLabel || '', risk: r.risk, group: r.group })),
+        summary: { actions: o.recs.length, dont: o.dont.length, problems: o.rows.parados.length, catalog: o.rows.catalogo.length, prices: o.rows.precos.length,
+          quality: o.rows.qualidade.length, missing_costs: o.missingCosts || 0 } } }).catch(() => {});
+    } catch (e) {
+      if (o.ov) { o.at = Date.now(); o.partial = e.message; try { optBuild(); } catch (x) { console.error(x); } }
+      optStatus(e.message, 'err');
+    } finally {
+      o.running = false;
+      if (btn) { btn.disabled = false; btn.textContent = '🔍 Analisar a conta'; }
+      optProgress(null);
+      const w = $('opt-when'); if (w && o.at) w.textContent = `Analisado em ${new Date(o.at).toLocaleString('pt-BR')}${o.partial ? ' (parcial)' : ''}`;
+      optRenderKpis(); optRenderTabs(); optRenderBody();
+    }
+  }
+
+  // what is left of one sale at a price: fee + shipping (+ cost and tax when known)
+  function optEcon(id, price) {
+    const e = state.opt.det[id]?.econ;
+    if (!e) return null;
+    const p = price > 0 ? price : e.price;
+    const n = catNet(p, e.listing_type, e.fees, e.ship, e.cost, e.tax_pct);
+    if (!n) return null;
+    const left = n.net ?? n.gross;
+    return { price: p, fee: n.fee, ship: n.ship, left, profit: n.profit, value: n.profit ?? left, kind: n.profit != null ? 'lucro' : 'sobra', margin: n.profit != null ? n.profit / p * 100 : null };
+  }
+  const optTitle = id => (state.products.find(p => p.id === id)?.title || (state.opt.ov?.problems || []).find(x => x.id === id)?.title || state.opt.sales[id]?.title || id);
+  const optShort = (t, n = 60) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  // Black Friday weeks distort "this week × last week"
+  function optBfNote() {
+    const d = new Date(Date.now() - 3 * 3600000), m = d.getUTCMonth(), day = d.getUTCDate();
+    return (m === 10 && day >= 17) || (m === 11 && day <= 6) ? ' Atenção: perto da Black Friday a comparação com a semana anterior engana — confira de novo daqui a duas semanas antes de mexer no preço.' : '';
+  }
+  // sales per day winning × not winning, from the daily photos
+  function optHistRate(id) {
+    const days = state.opt.hist?.days || [];
+    const win = { days: 0, units: 0 }, lose = { days: 0, units: 0 };
+    for (const d of days) { const x = d.items?.[id]; if (!x || x[1] !== 'a' || x[5] == null) continue; const g = x[5] === 1 ? win : lose; g.days++; g.units += Number(x[4]) || 0; }
+    if (win.days < 5 || lose.days < 5) return null;
+    return { win: { ...win, rate: win.units / win.days }, lose: { ...lose, rate: lose.units / lose.days } };
+  }
+
+  function optBuild() {
+    const o = state.opt, recs = [], dont = [], rows = { parados: [], catalogo: [], precos: [], qualidade: [] };
+    const cfg = o.cfg || { min_margin_pct: 10, limits: { claims: 2, cancellations: 1.5, delayed: 10 } };
+    const minM = Number(cfg.min_margin_pct) || 0;
+    const ov = o.ov || {}, rep = ov.reputation;
+    const add = r => recs.push(r);
+    const prodOf = id => state.products.find(p => p.id === id);
+    const rateOf = id => (o.sales[id]?.u28 || 0) / 28;
+    // listings that sell without a cost: profit can't be computed
+    const noCost = Object.keys(o.sales).filter(id => o.sales[id].u28 > 0 && prodOf(id) && o.det[id]?.econ && !(o.det[id].econ.cost > 0));
+    o.missingCosts = noCost.length;
+    if (noCost.length) add({ key: 'costs', group: 'custos', prio: 950, icon: '🧾', title: `Cadastre o custo de ${noCost.length} anúncio(s) que vendem`,
+      why: 'Sem o custo, o otimizador mostra a sobra depois da tarifa e do frete — não o lucro. Com o custo ele sabe quando baixar o preço dá prejuízo.',
+      risk: 'baixo', conf: 'alta', impactLabel: 'deixa as contas certas', actions: [{ label: 'Cadastrar custos', kind: 'tab', tab: 'custos' }] });
+    // 1) reputation first
+    let repRisk = false;
+    if (rep) {
+      for (const [k, label, what] of [['claims', 'Reclamações', 'reclamação'], ['cancellations', 'Canceladas por você', 'cancelamento'], ['delayed', 'Despachos com atraso', 'despacho atrasado']]) {
+        const m = rep[k]; if (!m) continue;
+        const pct = m.rate * 100, lim = Number(cfg.limits?.[k]) || 0;
+        if (!lim || pct < lim * 0.8) continue;
+        repRisk = true;
+        const base = Number(rep.sales?.completed) || (m.rate > 0 ? Math.round(m.value / m.rate) : 0);
+        const room = base ? Math.floor(lim / 100 * base - m.value + 1e-9) : null;
+        add({ key: `rep:${k}`, group: 'reputacao', prio: 1000 + (pct >= lim ? 50 : 0), icon: '⭐',
+          title: `Proteja a reputação: ${label.toLowerCase()} em ${optPct(pct)} — ${pct >= lim ? 'no limite' : 'perto do limite'} do verde (${optPct(lim)})`,
+          why: `${room == null ? 'Fique de olho.' : room <= 0 ? `Mais 1 ${what} e você pode sair do verde.` : `Você aguenta mais ${room} ${what}(ões) antes de passar do limite.`} Base: ${base || '—'} vendas em ${String(m.period || rep.sales?.period || '60 days').replace(/\bdays?\b/i, 'dias').replace(/\bmonths?\b/i, 'meses')}. Antes de buscar mais vendas, resolva o que gera ${what}${what.endsWith('o') ? 's' : 'ões'}.`.replace('reclamaçãoões', 'reclamações').replace('cancelamentoões', 'cancelamentos').replace('despacho atrasadoões', 'despachos atrasados').replace('despacho atrasado(ões)', 'despacho(s) atrasado(s)'),
+          risk: 'baixo', conf: 'alta', impactLabel: 'protege a exposição e o verde',
+          actions: ov.messages?.unread || ov.questions ? [{ label: 'Abrir Conversas', kind: 'screen', screen: 'conversas' }] : [] });
+      }
+    }
+    if (ov.messages?.unread) add({ key: 'msgs', group: 'reputacao', prio: repRisk ? 990 : 820, icon: '💬', title: `Responda ${ov.messages.unread} mensagem(ns) pós-venda não lida(s)`,
+      why: 'Pós-venda sem resposta costuma virar reclamação.', risk: 'baixo', conf: 'alta', impactLabel: 'evita reclamação', actions: [{ label: 'Abrir Conversas', kind: 'screen', screen: 'conversas' }] });
+    if (ov.questions) add({ key: 'qs', group: 'vendas', prio: 700, icon: '❓', title: `Responda ${ov.questions} pergunta(s) nos anúncios`,
+      why: 'Pergunta sem resposta é venda que vai para o concorrente.', risk: 'baixo', conf: 'alta', impactLabel: 'vendas esperando', actions: [{ label: 'Abrir Conversas', kind: 'screen', screen: 'conversas' }] });
+    if (repRisk) dont.push({ key: 'dont:flex', icon: '🚚', title: 'Não ative o Flex nem prazos de entrega mais curtos agora',
+      why: 'A reputação está no limite. O Flex é mais um compromisso de entregar no mesmo dia, e atraso pesa contra você. Ative quando houver folga na reputação e você tiver como entregar.' });
+    // 2) listings that don't sell
+    for (const x of ov.problems || []) {
+      const s = o.sales[x.id], rate = rateOf(x.id), u = optEcon(x.id);
+      const perSale = u ? u.value : null;
+      const lost = rate > 0 && perSale != null ? perSale * rate * 30 : null;
+      const lostLbl = rate > 0 ? `vendia ${s.u28} em 28 dias${lost != null ? ` (~${optBrl(lost)}/mês de ${u.kind})` : ''}` : '';
+      const inf = o.det[x.id]?.moderation?.infractions?.[0];
+      const why = inf ? `${inf.reason}${inf.remedy ? ` O que fazer: ${inf.remedy}` : ''}` : (x.sub_status || []).map(st => SUB_STATUS_PT[st] || st).join(', ');
+      rows.parados.push({ x, s, inf, lost, why });
+      if (['inactive', 'under_review'].includes(x.status) && rate > 0) {
+        add({ key: `stop:${x.id}`, group: 'parados', prio: 760 + Math.min(150, (lost || 0) / 20), icon: '⛔', title: `Corrija e reative: ${optShort(x.title)}`,
+          why: why || 'O Mercado Livre tirou este anúncio do ar. Abra no ML para ver o motivo.', risk: 'baixo', conf: 'alta', impact: lost, impactLabel: lostLbl, item: x.id,
+          actions: x.permalink ? [{ label: 'Abrir no ML', kind: 'url', url: x.permalink }] : [] });
+      } else if (x.status === 'paused') {
+        const noStock = !(x.stock > 0) || (x.sub_status || []).includes('out_of_stock');
+        const mod = (x.sub_status || []).some(st => /forbid|held|suspend|warning|freez|patch/.test(st)) || (x.tags || []).some(t => /moderat|penalt/.test(t));
+        if (noStock && rate > 0) add({ key: `stock0:${x.id}`, group: 'estoque', prio: 740 + Math.min(100, (lost || 0) / 30), icon: '📦', title: `Reponha o estoque: ${optShort(x.title)}`,
+          why: `Pausado sem estoque — ${lostLbl}. Anúncio parado perde posição na busca.`, risk: 'baixo', conf: 'alta', impact: lost, impactLabel: lostLbl, item: x.id, actions: [{ label: 'Abrir Produtos', kind: 'screen', screen: 'produtos' }] });
+        else if (!noStock && !mod && rate > 0) add({ key: `resume:${x.id}`, group: 'parados', prio: 600, icon: '▶', title: `Reative: ${optShort(x.title)}`,
+          why: `Pausado com ${x.stock} em estoque — ${lostLbl}.`, risk: 'baixo', conf: 'media', impact: lost, impactLabel: lostLbl, item: x.id, actions: [{ label: 'Reativar', kind: 'activate' }] });
+      }
+      if (x.unhealthy) add({ key: `unhealthy:${x.id}`, group: 'reputacao', prio: repRisk ? 960 : 650, icon: '⚠', title: `Anúncio prejudicando a reputação: ${optShort(x.title)}`,
+        why: 'O Mercado Livre marcou este anúncio como prejudicial à sua reputação (reclamações, cancelamentos ou atrasos ligados a ele). Revise fotos, descrição e o que o comprador recebe — ou pause até resolver.',
+        risk: 'baixo', conf: 'alta', impactLabel: 'protege a reputação', item: x.id, actions: [...(x.permalink ? [{ label: 'Abrir no ML', kind: 'url', url: x.permalink }] : []), { label: 'Pausar', kind: 'pause' }] });
+    }
+    // 3) stock about to run out
+    for (const p of state.products.filter(p => p.listing_status === 'active')) {
+      const s = o.sales[p.id]; if (!s || s.u28 < 3) continue;
+      const stock = Number(p.available_quantity); if (!(stock >= 0)) continue;
+      const rate = s.u28 / 28, days = stock / rate;
+      if (days >= 10) continue;
+      const u = optEcon(p.id);
+      add({ key: `stock:${p.id}`, group: 'estoque', prio: 720 - days * 5, icon: '📦', title: `Estoque acaba em ~${Math.max(0, Math.round(days))} dia(s): ${optShort(p.title)}`,
+        why: `${stock} em estoque, vendendo ~${optN1(rate)} por dia nos últimos 28 dias. Sem estoque o anúncio pausa e perde posição.`, risk: 'baixo', conf: 'media',
+        impact: u ? u.value * rate * 30 : null, impactLabel: u ? `~${optBrl(u.value * rate * 7)} de ${u.kind} por semana em jogo` : '', item: p.id, actions: [{ label: 'Abrir Produtos', kind: 'screen', screen: 'produtos' }] });
+    }
+    // 4) sales that fell (week × previous week)
+    const bf = optBfNote();
+    for (const [id, s] of Object.entries(o.sales)) {
+      if (s.up7 < 3 || s.u7 > s.up7 * 0.5) continue;
+      const p = prodOf(id), pr = (ov.problems || []).find(x => x.id === id), d = o.det[id] || {};
+      const why = [];
+      if (pr && ['inactive', 'under_review'].includes(pr.status)) why.push('o anúncio saiu do ar');
+      else if (pr && pr.status === 'paused') why.push('o anúncio está pausado');
+      else if (p && Number(p.available_quantity) === 0) why.push('acabou o estoque');
+      if (d.catalog?.status === 'competing') why.push('não está ganhando o catálogo agora');
+      if (d.visits && d.visits.vp7 >= 20 && d.visits.v7 < d.visits.vp7 * 0.6) why.push(`as visitas caíram (${d.visits.vp7} → ${d.visits.v7})`);
+      add({ key: `drop:${id}`, group: 'vendas', prio: 500 + (s.up7 - s.u7) * 5, icon: '📉', title: `Vendas caíram: ${optShort(optTitle(id))} (${s.up7} → ${s.u7} na semana)`,
+        why: `${why.length ? `Motivo provável: ${why.join('; ')}.` : 'Não achei um motivo claro (estoque, status, catálogo e visitas estão normais).'}${bf}`,
+        risk: 'baixo', conf: why.length ? 'media' : 'baixa', impactLabel: '', item: id, actions: p?.permalink ? [{ label: 'Abrir no ML', kind: 'url', url: p.permalink }] : [] });
+    }
+    // 5) catalog: win only where the month's profit goes up
+    for (const p of state.products.filter(p => p.listing_status === 'active' && p.catalog_listing)) {
+      const c = o.det[p.id]?.catalog, e = o.det[p.id]?.econ;
+      if (!c || c.error || !e) continue;
+      const cur = Number(c.current_price || e.price), rate = rateOf(p.id), now = optEcon(p.id, cur);
+      const row = { id: p.id, title: p.title, status: c.status, cur, ptw: c.price_to_win, rate, now, win: null, need: null, verdict: '', note: '' };
+      rows.catalogo.push(row);
+      if (!now) { row.verdict = 'sem tarifa'; continue; }
+      if (c.status === 'competing' && c.price_to_win > 0 && c.price_to_win < cur - 0.001) {
+        const ptw = c.price_to_win, win = optEcon(p.id, ptw);
+        row.win = win;
+        if (!win) continue;
+        const belowMin = e.cat_min > 0 && ptw < e.cat_min - 0.001;
+        const marginWin = win.margin;
+        if (win.value <= 0 || belowMin || (marginWin != null && marginWin < minM)) {
+          row.verdict = 'não vale';
+          row.note = win.value <= 0 ? `a ${optBrl(ptw)} ${win.kind === 'lucro' ? 'dá prejuízo' : 'não cobre tarifa e frete'}` : belowMin ? `abaixo do seu mínimo (${optBrl(e.cat_min)})` : `margem de ${optPct(marginWin)} (mínimo ${optPct(minM)})`;
+          dont.push({ key: `dont:cat:${p.id}`, icon: '🏷', item: p.id, title: `Não baixe para ganhar o catálogo: ${optShort(p.title)}`,
+            why: win.value <= 0 ? `A ${optBrl(ptw)} ${win.kind === 'lucro' ? `você teria prejuízo (${optBrl(win.value)} por venda)` : `não cobre a tarifa e o frete (${optBrl(win.value)})`}.`
+              : belowMin ? `O preço para ganhar (${optBrl(ptw)}) fica abaixo do seu mínimo (${optBrl(e.cat_min)}).`
+                : `A ${optBrl(ptw)} o lucro cai para ${optBrl(win.value)} por venda (${optPct(marginWin)}), abaixo da sua margem mínima de ${optPct(minM)}.` });
+          continue;
+        }
+        const need = win.value > 0 ? rate * now.value / win.value : null;
+        row.need = need;
+        const hist = optHistRate(p.id);
+        const base = `Hoje: ${now.kind} de ${optBrl(now.value)} por venda × ${optN1(rate)}/dia ≈ ${optBrl(now.value * rate * 30)}/mês. Ganhando a ${optBrl(ptw)}: ${win.kind} de ${optBrl(win.value)} por venda — só compensa vendendo mais de ${optN1(need)} por dia${hist ? ` (seu histórico: ${optN1(hist.win.rate)}/dia ganhando × ${optN1(hist.lose.rate)}/dia sem ganhar)` : ''}.`;
+        if (hist) {
+          const gain = (hist.win.rate * win.value - hist.lose.rate * now.value) * 30;
+          if (gain > 0) { row.verdict = 'vale'; add({ key: `cat:${p.id}`, group: 'catalogo', prio: 420 + Math.min(200, gain / 20), icon: '🏷', title: `Vale ganhar o catálogo: ${optShort(p.title)}`, why: base, risk: 'medio', conf: 'media', impact: gain, impactLabel: `~+${optBrl(gain)}/mês pelo seu histórico`, item: p.id, actions: [{ label: `Baixar para ${optBrl(ptw)}`, kind: 'price', value: ptw, from: cur }] }); }
+          else { row.verdict = 'não vale'; dont.push({ key: `dont:cat:${p.id}`, icon: '🏷', item: p.id, title: `Não vale ganhar o catálogo: ${optShort(p.title)}`, why: `${base} Pelo seu histórico, ganhando você lucraria menos no mês.` }); }
+        } else {
+          row.verdict = 'testar';
+          add({ key: `cat:${p.id}`, group: 'catalogo', prio: 300, icon: '🧪', title: `Teste ganhar o catálogo por 7 dias: ${optShort(p.title)}`,
+            why: `${base} Ninguém sabe de antemão quanto você vende ganhando: teste 7 dias e compare (o histórico diário já está sendo gravado).`,
+            risk: 'medio', conf: 'baixa', impactLabel: need != null ? `precisa vender mais de ${optN1(need)}/dia ganhando` : '', item: p.id, actions: [{ label: `Testar a ${optBrl(ptw)}`, kind: 'price', value: ptw, from: cur }] });
+        }
+      } else if ((c.status === 'winning' || c.status === 'sharing_first_place')) {
+        row.verdict = 'ganhando';
+        if (now.margin != null && now.margin < minM) {
+          row.note = `margem de ${optPct(now.margin)}`;
+          add({ key: `catlow:${p.id}`, group: 'catalogo', prio: 340, icon: '🏷', title: `Ganhando, mas com margem baixa: ${optShort(p.title)}`,
+            why: `Você está em 1º com lucro de ${optBrl(now.value)} por venda (${optPct(now.margin)}), abaixo da sua margem mínima de ${optPct(minM)}. Subir um pouco o preço pode valer mais que o 1º lugar — suba aos poucos e acompanhe as vendas.`,
+            risk: 'medio', conf: 'baixa', impactLabel: '', item: p.id, actions: [{ label: `Subir para ${optBrl(optR2(cur * 1.03))}`, kind: 'price', value: optR2(cur * 1.03), from: cur }] });
+        }
+      } else row.verdict = c.status === 'competing' ? 'perdendo' : 'fora da disputa';
+    }
+    // 6) Mercado Livre's price references ("Preços para gerenciar")
+    for (const id of ov.refs?.ids || []) {
+      const r = o.det[id]?.refs, e = o.det[id]?.econ;
+      if (!r || r.error || !e || !(r.suggested > 0)) continue;
+      const cur = e.price, sug = r.suggested;
+      if (Math.abs(sug - cur) < 0.01) continue;
+      const now = optEcon(id, cur), at = optEcon(id, sug);
+      const row = { id, title: optTitle(id), cur, sug, now, at, verdict: '', status: r.status };
+      rows.precos.push(row);
+      if (!now || !at) continue;
+      const change = (sug - cur) / cur * 100, big = Math.abs(change) > 15, rate = rateOf(id);
+      const stepNote = big ? ' Mude aos poucos: o Mercado Livre pode pausar anúncio com mudança de preço incomum.' : '';
+      if (sug < cur) {
+        if (at.value <= 0 || (at.margin != null && at.margin < minM)) {
+          row.verdict = 'não siga';
+          dont.push({ key: `dont:ref:${id}`, icon: '💲', item: id, title: `Não siga a sugestão de preço do ML: ${optShort(row.title)}`,
+            why: `O ML sugere ${optBrl(sug)} (${optPct(change)}), mas aí ${at.value <= 0 ? (at.kind === 'lucro' ? 'você teria prejuízo' : 'não cobre tarifa e frete') : `o lucro cai para ${optPct(at.margin)}, abaixo da sua margem mínima`} (${at.kind} ${optBrl(at.value)} por venda).` });
+        } else {
+          const needUp = now.value > 0 ? (now.value / at.value - 1) * 100 : 0;
+          row.verdict = 'só se vender mais';
+          add({ key: `ref:${id}`, group: 'precos', prio: 280, icon: '💲', title: `O ML sugere ${optBrl(sug)} para ${optShort(row.title)}`,
+            why: `Hoje ${optBrl(cur)} deixa ${optBrl(now.value)} de ${now.kind} por venda; a ${optBrl(sug)} deixa ${optBrl(at.value)}. Só compensa se as vendas subirem mais de ${Math.max(0, Math.round(needUp))}%.${stepNote}`,
+            risk: 'medio', conf: 'baixa', impactLabel: `precisa vender +${Math.max(0, Math.round(needUp))}%`, item: id,
+            actions: [{ label: `Aplicar ${optBrl(big ? optR2(cur * 0.9) : sug)}`, kind: 'price', value: big ? optR2(cur * 0.9) : sug, from: cur }] });
+        }
+      } else {
+        row.verdict = 'pode subir';
+        const gain = (at.value - now.value) * rate * 30;
+        add({ key: `refup:${id}`, group: 'precos', prio: 330 + Math.min(150, gain / 20), icon: '💲', title: `Você pode estar barato: ${optShort(row.title)}`,
+          why: `A referência do ML é ${optBrl(sug)} e o seu preço é ${optBrl(cur)}. A ${optBrl(sug)} sobram ${optBrl(at.value)} por venda (hoje ${optBrl(now.value)}).${stepNote}`,
+          risk: 'medio', conf: 'media', impact: gain > 0 ? gain : null, impactLabel: gain > 0 ? `~+${optBrl(gain)}/mês se as vendas se mantiverem` : `+${optBrl(at.value - now.value)} por venda`, item: id,
+          actions: [{ label: `Aplicar ${optBrl(big ? optR2(cur * 1.1) : sug)}`, kind: 'price', value: big ? optR2(cur * 1.1) : sug, from: cur }] });
+      }
+    }
+    // 7) listing quality (what Mercado Livre says is missing)
+    for (const [id, d] of Object.entries(o.det)) {
+      const q = d.quality;
+      if (!q || q.error || !q.pending?.length) continue;
+      const s = o.sales[id], v = d.visits?.v7 || 0;
+      rows.qualidade.push({ id, title: optTitle(id), q, s, v });
+      const top = q.pending[0];
+      add({ key: `q:${id}`, group: 'qualidade', prio: 150 + (top.mode === 'warning' ? 60 : 0) + Math.min(80, (s?.u28 || 0) * 4 + v / 10), icon: '✨', title: `Melhore o anúncio: ${optShort(optTitle(id))}`,
+        why: `${q.pending.slice(0, 3).map(x => x.title).join(' · ')} (nota ${q.score ?? '—'}${q.level ? ` — ${q.level}` : ''}).`, risk: 'baixo', conf: 'alta', impactLabel: 'mais exposição', item: id,
+        actions: q.pending.filter(x => x.link).slice(0, 1).map(x => ({ label: x.label || 'Abrir no ML', kind: 'url', url: x.link })) });
+    }
+    rows.parados.sort((a, b) => (b.s?.u28 || 0) - (a.s?.u28 || 0));
+    rows.qualidade.sort((a, b) => (b.s?.u28 || 0) - (a.s?.u28 || 0) || (a.q.score ?? 100) - (b.q.score ?? 100));
+    recs.sort((a, b) => b.prio - a.prio);
+    o.recs = recs; o.dont = dont; o.rows = rows;
+  }
+
+  function optHidden() { try { return JSON.parse(localStorage.getItem(OPT_HIDE_KEY) || '{}') || {}; } catch { return {}; } }
+  function optHide(key) { const h = optHidden(); h[key] = Date.now(); for (const [k, t] of Object.entries(h)) if (Date.now() - t > 30 * 86400000) delete h[k]; try { localStorage.setItem(OPT_HIDE_KEY, JSON.stringify(h)); } catch { /* sem espaço */ } }
+  const optVisible = list => { const h = optHidden(); return list.filter(r => !h[r.key] || Date.now() - h[r.key] > 14 * 86400000); };
+
+  function optRenderKpis() {
+    const box = $('opt-kpis'); if (!box) return;
+    box.innerHTML = '';
+    const o = state.opt, ov = o.ov;
+    if (!ov) { box.appendChild(el('div', { class: 'an-kpi', style: 'grid-column:1/-1' }, el('div', { class: 'an-kpi-label' }, 'Ainda sem análise'), el('div', { class: 'an-kpi-meta muted' }, 'Clique em "Analisar a conta". Leva de 1 a 3 minutos, dependendo de quantos anúncios você tem. Nada é alterado no Mercado Livre.'))); return; }
+    const kpi = (label, value, meta, cls = '') => el('div', { class: `an-kpi ${cls}` }, el('div', { class: 'an-kpi-label' }, label), el('div', { class: 'an-kpi-value' }, value), el('div', { class: 'an-kpi-meta muted' }, meta));
+    const rep = ov.reputation, lim = o.cfg?.limits || {};
+    if (rep) {
+      const worst = [['claims', 'reclamações'], ['cancellations', 'canceladas'], ['delayed', 'atrasos']].map(([k, n]) => rep[k] ? { n, pct: rep[k].rate * 100, lim: Number(lim[k]) || 0 } : null).filter(Boolean)
+        .sort((a, b) => (b.lim ? b.pct / b.lim : 0) - (a.lim ? a.pct / a.lim : 0))[0];
+      box.appendChild(kpi('Reputação', rep.level || 'sem cor', worst ? `${worst.n}: ${optPct(worst.pct)} (limite ${optPct(worst.lim)})${worst.lim && worst.pct >= worst.lim * 0.8 ? ' ⚠' : ''}` : '', `opt-rep ${OPT_REP_CLS[rep.level_id] || ''}`));
+    } else box.appendChild(kpi('Reputação', '—', 'não consegui ler agora'));
+    box.appendChild(kpi('Esperando você', String((ov.questions || 0) + (ov.messages?.unread || 0)), `${ov.questions ?? '—'} pergunta(s) · ${ov.messages?.unread ?? '—'} mensagem(ns) pós-venda`));
+    const c = ov.counts || {};
+    box.appendChild(kpi('Anúncios parados', String((c.inactive || 0) + (c.under_review || 0) + (c.paused || 0)), `${c.inactive ?? 0} inativo(s) · ${c.under_review ?? 0} em revisão · ${c.paused ?? 0} pausado(s)${ov.unhealthy?.total ? ` · ${ov.unhealthy.total} prejudicando a reputação` : ''}`));
+    const tot = Object.values(o.sales || {}).reduce((a, s) => ({ u7: a.u7 + s.u7, up7: a.up7 + s.up7 }), { u7: 0, up7: 0 });
+    const ch = tot.up7 ? Math.round((tot.u7 - tot.up7) / tot.up7 * 100) : null;
+    box.appendChild(kpi('Unidades vendidas (7 dias)', String(tot.u7), `${ch == null ? 'sem semana anterior para comparar' : `${ch > 0 ? '+' : ''}${ch}% vs. 7 dias antes`}${optBfNote() ? ' · semana de Black Friday distorce' : ''}`));
+  }
+  function optRenderTabs() {
+    const box = $('opt-tabs'); if (!box) return;
+    const o = state.opt;
+    const n = { acoes: optVisible(o.recs).length, naofaca: optVisible(o.dont).length, parados: o.rows.parados.length, catalogo: o.rows.catalogo.length, precos: o.rows.precos.length, qualidade: o.rows.qualidade.length };
+    box.innerHTML = '';
+    for (const [k, label] of OPT_TABS) {
+      const b = el('button', { class: `an-seg-btn${o.tab === k ? ' active' : ''}`, 'data-opt-tab': k, role: 'tab' }, label + (n[k] ? ` (${n[k]})` : ''));
+      b.addEventListener('click', () => { o.tab = k; optRenderTabs(); optRenderBody(); });
+      box.appendChild(b);
+    }
+  }
+  const OPT_RISK = { baixo: ['risco baixo', 'ok'], medio: ['risco médio', 'warn'], alto: ['risco alto', 'bad'] };
+  const OPT_CONF = { alta: 'certeza alta', media: 'certeza média', baixa: 'precisa testar' };
+  function optCard(r, isDont = false) {
+    const card = el('div', { class: `opt-card${isDont ? ' dont' : ''}`, 'data-opt-key': r.key });
+    card.appendChild(el('div', { class: 'opt-card-head' }, el('span', { class: 'opt-ico' }, r.icon || '•'), el('strong', { class: 'opt-title' }, r.title)));
+    card.appendChild(el('div', { class: 'opt-why small' }, r.why || ''));
+    const chips = el('div', { class: 'opt-chips' });
+    if (r.impactLabel) chips.appendChild(el('span', { class: 'cat-chip ok' }, r.impactLabel));
+    if (!isDont && OPT_RISK[r.risk]) chips.appendChild(el('span', { class: `cat-chip ${OPT_RISK[r.risk][1]}` }, OPT_RISK[r.risk][0]));
+    if (!isDont && OPT_CONF[r.conf]) chips.appendChild(el('span', { class: 'cat-chip' }, OPT_CONF[r.conf]));
+    if (chips.childNodes.length) card.appendChild(chips);
+    const acts = el('div', { class: 'opt-acts' });
+    for (const a of r.actions || []) acts.appendChild(el('button', { class: `btn ${a.kind === 'price' || a.kind === 'activate' ? 'green' : 'dark'} sm`, onclick: e => optDo(r, a, e.currentTarget) }, a.label));
+    acts.appendChild(el('button', { class: 'btn ghost sm', title: 'Esconde por 14 dias', onclick: () => { optHide(r.key); card.remove(); optRenderTabs(); } }, 'Ignorar'));
+    card.appendChild(acts);
+    return card;
+  }
+  async function optDo(r, a, btn) {
+    if (a.kind === 'tab') { state.opt.tab = a.tab; optRenderTabs(); optRenderBody(); return; }
+    if (a.kind === 'screen') { switchScreen(a.screen); return; }
+    if (a.kind === 'url') { if (/^https:\/\//.test(a.url)) window.open(a.url, '_blank', 'noopener'); return; }
+    if (a.kind === 'price') { if (await optSetPrice(r.item, a.from, a.value)) optAfterChange(r); return; }
+    if (a.kind === 'activate' || a.kind === 'pause') {
+      if (!await confirm(a.kind === 'pause' ? 'Pausar anúncio' : 'Reativar anúncio', `${optTitle(r.item)} (${r.item})`, a.kind === 'pause' ? 'Pausar' : 'Reativar')) return;
+      btn.disabled = true;
+      try { const x = await api('/api/catalog/action', { method: 'POST', body: { item_id: r.item, action: a.kind } }); toast(x.done ? `Feito: ${x.done}` : 'Feito', 'ok'); optAfterChange(r); }
+      catch (e) { toast(e.message, 'err', 7000); btn.disabled = false; }
+    }
+  }
+  function optAfterChange(r) { optHide(r.key); state.opt.recs = state.opt.recs.filter(x => x.key !== r.key); optRenderTabs(); optRenderBody(); }
+  // any price change: says what is left, warns about big jumps, asks again below your minimum
+  async function optSetPrice(id, from, to) {
+    to = optR2(to);
+    if (!(to > 0)) return false;
+    const u = optEcon(id, to), change = from > 0 ? (to - from) / from * 100 : 0;
+    const lines = [`${optTitle(id)} (${id}): de ${optBrl(from)} para ${optBrl(to)} (${change > 0 ? '+' : ''}${optPct(change)}).`];
+    if (u) lines.push(`A ${optBrl(to)} sobram ~${optBrl(u.left)} por venda${u.profit != null ? ` (lucro ${optBrl(u.profit)})` : ''}.`);
+    if (Math.abs(change) > 15) lines.push('Atenção: mudanças grandes de uma vez podem fazer o Mercado Livre pausar o anúncio por "mudança de preço incomum".');
+    if (!await confirm('Mudar o preço no Mercado Livre', lines.join(' '), 'Mudar preço')) return false;
+    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: id, price: to, ...(force ? { force: true } : {}) } });
+    try {
+      let r;
+      try { r = await send(false); } catch (e) {
+        if (e.status !== 409) throw e;
+        if (!await confirm('Abaixo do seu mínimo', `${optBrl(to)} fica abaixo do preço mínimo que você definiu para este anúncio. Mudar mesmo assim?`, 'Mudar mesmo assim')) return false;
+        r = await send(true);
+      }
+      const p = state.products.find(x => x.id === id); if (p) p.price = r.price;
+      const e = state.opt.det[id]?.econ; if (e) e.price = r.price;
+      toast(`Preço atualizado: ${optBrl(r.price)}`, 'ok');
+      return true;
+    } catch (e) { toast(e.message, 'err', 7000); return false; }
+  }
+
+  function optTable(headers, rows) {
+    const t = el('table', { class: 'opt-table' });
+    t.appendChild(el('thead', {}, el('tr', {}, ...headers.map(h => el('th', {}, h)))));
+    const tb = el('tbody');
+    rows.forEach(cells => tb.appendChild(el('tr', {}, ...cells.map((c, i) => el('td', { 'data-label': headers[i], ...(typeof c === 'string' && /^(R\$|[\d>—])/.test(c) ? { class: 'opt-num' } : {}) }, c)))));
+    t.appendChild(tb);
+    return el('div', { class: 'opt-table-wrap' }, t);
+  }
+  const optItemCell = (id, title, url) => {
+    const d = el('div', { class: 'opt-item' });
+    const safe = /^https:\/\//.test(url || '') ? url : itemUrl(id);
+    d.append(el('a', { href: safe, target: '_blank', rel: 'noopener' }, optShort(title, 70)), el('span', { class: 'muted small' }, ` ${id}`));
+    return d;
+  };
+  function optRenderBody() {
+    const box = $('opt-body'); if (!box) return;
+    box.innerHTML = '';
+    const o = state.opt, tab = o.tab;
+    if (tab === 'custos') { optRenderCosts(box); return; }
+    if (tab === 'ajustes') { optRenderSettings(box); return; }
+    if (!o.ov) { box.appendChild(el('p', { class: 'muted' }, 'Clique em "Analisar a conta" para ver as recomendações.')); return; }
+    if (o.partial) box.appendChild(el('div', { class: 'opt-note warn small' }, `Análise parcial: ${o.partial}`));
+    if (tab === 'acoes') {
+      const list = optVisible(o.recs);
+      box.appendChild(el('p', { class: 'muted small' }, 'Em ordem de prioridade: primeiro o que protege a conta, depois o que traz mais lucro. Cada sugestão diz o risco e o quanto dá para confiar no número. Nada muda sem o seu clique.'));
+      if (!list.length) box.appendChild(el('p', { class: 'muted' }, 'Nenhuma ação sugerida agora. 👍'));
+      list.forEach(r => box.appendChild(optCard(r)));
+      return;
+    }
+    if (tab === 'naofaca') {
+      box.appendChild(el('p', { class: 'muted small' }, 'Coisas que parecem boas (ganhar o catálogo, seguir a sugestão do ML, ativar o Flex) mas que agora tirariam lucro ou arriscariam a conta.'));
+      const list = optVisible(o.dont);
+      if (!list.length) box.appendChild(el('p', { class: 'muted' }, 'Nada a evitar agora.'));
+      list.forEach(r => box.appendChild(optCard(r, true)));
+      return;
+    }
+    if (tab === 'parados') {
+      const rows = o.rows.parados;
+      if (!rows.length) { box.appendChild(el('p', { class: 'muted' }, 'Nenhum anúncio parado. 👍')); return; }
+      const ST = { inactive: 'Inativo', under_review: 'Em revisão', paused: 'Pausado', active: 'Ativo' };
+      box.appendChild(el('p', { class: 'muted small' }, 'O motivo vem do Mercado Livre. Os que vendiam aparecem primeiro — são os que valem corrigir antes.'));
+      box.appendChild(optTable(['Anúncio', 'Situação', 'Motivo e o que fazer', 'Vendas (28 dias)'], rows.map(r => [
+        optItemCell(r.x.id, r.x.title, r.x.permalink),
+        el('span', { class: `cat-chip ${r.x.status === 'paused' ? 'warn' : 'bad'}` }, ST[r.x.status] || r.x.status),
+        el('span', { class: 'small' }, r.why || '—'),
+        r.s ? `${r.s.u28}${r.lost != null ? ` (~${optBrl(r.lost)}/mês)` : ''}` : '—'])));
+      return;
+    }
+    if (tab === 'catalogo') {
+      const rows = o.rows.catalogo;
+      if (!rows.length) { box.appendChild(el('p', { class: 'muted' }, 'Nenhum anúncio de catálogo ativo.')); return; }
+      box.appendChild(el('p', { class: 'muted small' }, 'Ganhar o catálogo só vale quando o lucro do mês sobe: menos lucro por venda × mais vendas. "Precisa vender" é quanto você teria que vender por dia ganhando para empatar com hoje.'));
+      const V = { vale: 'ok', 'não vale': 'bad', testar: 'warn', ganhando: 'ok', perdendo: 'warn' };
+      box.appendChild(optTable(['Anúncio', 'Hoje', 'Para ganhar', 'Por venda hoje × ganhando', 'Vende/dia', 'Precisa vender', 'Veredito'], rows.map(r => [
+        optItemCell(r.id, r.title), optBrl(r.cur), r.ptw > 0 && r.status === 'competing' ? optBrl(r.ptw) : '—',
+        r.now ? `${optBrl(r.now.value)}${r.win ? ` × ${optBrl(r.win.value)}` : ''} (${r.now.kind})` : '—', optN1(r.rate), r.need != null ? `> ${optN1(r.need)}/dia` : '—',
+        el('span', { class: `cat-chip ${V[r.verdict] || ''}`, title: r.note || '' }, r.verdict + (r.note ? ` — ${r.note}` : ''))])));
+      return;
+    }
+    if (tab === 'precos') {
+      const rows = o.rows.precos;
+      if (!rows.length) { box.appendChild(el('p', { class: 'muted' }, 'O Mercado Livre não tem sugestões de preço para os seus anúncios agora.')); return; }
+      box.appendChild(el('p', { class: 'muted small' }, 'São as sugestões do próprio Mercado Livre ("Preços para gerenciar"), conferidas com a sua tarifa, frete e custo. Elas servem para vender mais na plataforma — nem sempre deixam mais no seu bolso.'));
+      const V = { 'pode subir': 'ok', 'não siga': 'bad', 'só se vender mais': 'warn' };
+      box.appendChild(optTable(['Anúncio', 'Seu preço', 'Sugestão do ML', 'Por venda hoje × sugestão', 'Veredito'], rows.map(r => [
+        optItemCell(r.id, r.title), optBrl(r.cur), optBrl(r.sug), r.now && r.at ? `${optBrl(r.now.value)} × ${optBrl(r.at.value)} (${r.now.kind})` : '—',
+        el('span', { class: `cat-chip ${V[r.verdict] || ''}` }, r.verdict || '—')])));
+      return;
+    }
+    if (tab === 'qualidade') {
+      const rows = o.rows.qualidade;
+      if (!rows.length) { box.appendChild(el('p', { class: 'muted' }, 'Nenhuma melhoria pendente nos anúncios analisados.')); return; }
+      box.appendChild(el('p', { class: 'muted small' }, 'O que o Mercado Livre diz que falta em cada anúncio (os que mais vendem primeiro). São melhorias sem risco que aumentam a exposição.'));
+      box.appendChild(optTable(['Anúncio', 'Nota', 'O que falta'], rows.map(r => {
+        const ul = el('ul', { class: 'opt-ul small' });
+        r.q.pending.slice(0, 4).forEach(x => ul.appendChild(el('li', {}, x.mode === 'warning' ? '⚠ ' : '', x.title, ...(x.link ? [' ', el('a', { href: x.link, target: '_blank', rel: 'noopener' }, x.label || 'abrir')] : []))));
+        return [optItemCell(r.id, r.title), `${r.q.score ?? '—'}${r.q.level ? ` · ${r.q.level}` : ''}`, ul];
+      })));
+    }
+  }
+
+  // ── Custos: the same field the Catálogo screen uses ──
+  async function optRenderCosts(box) {
+    box.appendChild(el('p', { class: 'muted small' }, 'Quanto cada produto custa para você (compra + embalagem + o que mais entrar). Com o custo o otimizador mostra o lucro, não só a sobra depois da tarifa e do frete.'));
+    const imp = el('details', { class: 'templates-section' }, el('summary', {}, 'Importar de uma planilha'),
+      el('p', { class: 'muted small' }, 'Cole duas colunas copiadas da planilha: o código do anúncio (MLB…) ou o SKU, e o custo. Uma linha por produto. Ex.: MLB1234567890;45,90'),
+      el('textarea', { id: 'opt-cost-import', rows: '5', style: 'width:100%' }),
+      el('button', { class: 'btn dark sm', onclick: () => optImportCosts() }, 'Preencher a tabela'), el('span', { class: 'muted small', id: 'opt-cost-imp-res', style: 'margin-left:8px' }));
+    box.appendChild(imp);
+    const wrap = el('div', { id: 'opt-cost-list' }, el('div', { class: 'muted small' }, 'Carregando seus anúncios…'));
+    box.appendChild(wrap);
+    try {
+      if (!state.opt.costs) state.opt.costs = (await api('/api/opt/costs')).items || [];
+    } catch (e) { wrap.innerHTML = ''; wrap.appendChild(el('div', { class: 'opt-err small' }, e.message)); return; }
+    wrap.innerHTML = '';
+    const items = state.opt.costs;
+    const filter = el('input', { class: 'search', placeholder: '🔍 Filtrar…', style: 'width:100%;margin:8px 0' });
+    const tbl = el('div');
+    const draw = () => {
+      const q = crFold(filter.value);
+      tbl.innerHTML = '';
+      const vis = items.filter(i => !q || crFold(`${i.title} ${i.id} ${i.sku || ''}`).includes(q)).slice(0, 300);
+      tbl.appendChild(optTable(['Anúncio', 'Preço', 'Custo (R$)'], vis.map(i => {
+        const inp = el('input', { type: 'number', min: '0', step: '0.01', class: 'opt-cost-in', 'data-id': i.id, value: i.cost > 0 ? String(i.cost) : '' });
+        inp.addEventListener('input', () => { i._new = inp.value; });
+        if (i._new !== undefined) inp.value = i._new;
+        return [optItemCell(i.id, `${i.title}${i.sku ? ` · SKU ${i.sku}` : ''}`), optBrl(i.price), inp];
+      })));
+      if (items.length > vis.length) tbl.appendChild(el('p', { class: 'muted small' }, `Mostrando ${vis.length} de ${items.length} — use o filtro.`));
+    };
+    filter.addEventListener('input', draw);
+    const save = el('button', { class: 'btn green', onclick: async () => {
+      const ch = {};
+      for (const i of items) if (i._new !== undefined) { const v = String(i._new).trim(); if (v === '' ? i.cost > 0 : Math.abs(Number(v.replace(',', '.')) - i.cost) > 0.001) ch[i.id] = v; }
+      if (!Object.keys(ch).length) { toast('Nada mudou', 'warn'); return; }
+      save.disabled = true;
+      try {
+        const r = await api('/api/opt/costs', { method: 'POST', body: { costs: ch } });
+        for (const i of items) if (ch[i.id] !== undefined) { i.cost = Number(String(ch[i.id]).replace(',', '.')) || 0; delete i._new; }
+        for (const [id, v] of Object.entries(ch)) { const e = state.opt.det[id]?.econ; if (e) e.cost = Number(String(v).replace(',', '.')) || 0; }
+        if (state.opt.ov) optBuild();
+        optRenderTabs();
+        toast(`${r.updated} custo(s) salvo(s)`, 'ok');
+      } catch (e) { toast(e.message, 'err', 7000); }
+      finally { save.disabled = false; }
+    } }, 'Salvar custos');
+    wrap.append(filter, tbl, el('div', { class: 'toolbar', style: 'margin-top:10px' }, save));
+    draw();
+  }
+  // "MLB123;45,90", "SKU-1<TAB>R$ 45,90" or "MLB-123 45.90"
+  function optParseMoney(s) {
+    s = String(s || '').replace(/[R$\s]/g, '');
+    if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else s = s.replace(/,/g, '');
+    const n = Number(s);
+    return isFinite(n) && n >= 0 ? optR2(n) : null;
+  }
+  function optImportCosts() {
+    const txt = $('opt-cost-import')?.value || '', items = state.opt.costs || [];
+    let ok = 0; const miss = [];
+    for (const line of txt.split(/\r?\n/)) {
+      const l = line.trim(); if (!l) continue;
+      const m = l.match(/^(.+?)[;\t|]\s*(R?\$?\s*[\d.,]+)\s*$/) || l.match(/^(\S+)\s+(R?\$?\s*[\d.,]+)\s*$/);
+      if (!m) { miss.push(l.slice(0, 30)); continue; }
+      const key = m[1].trim().replace(/^"|"$/g, ''), val = optParseMoney(m[2]);
+      const id = (key.toUpperCase().replace(/^MLB-?/, 'MLB').match(/^MLB\d+$/) || [])[0];
+      const it = items.find(i => (id && i.id === id) || (i.sku && crFold(i.sku) === crFold(key)) || crFold(i.title) === crFold(key));
+      if (!it || val == null) { miss.push(key.slice(0, 30)); continue; }
+      it._new = String(val); ok++;
+    }
+    const res = $('opt-cost-imp-res');
+    if (res) res.textContent = `${ok} preenchido(s)${miss.length ? ` · não achei: ${miss.slice(0, 5).join(', ')}${miss.length > 5 ? '…' : ''}` : ''} — confira e clique em Salvar custos.`;
+    // the visible fields show the new values right away (the others keep them until you filter)
+    document.querySelectorAll('.opt-cost-in[data-id]').forEach(inp => { const it = items.find(i => i.id === inp.getAttribute('data-id')); if (it && it._new !== undefined) inp.value = it._new; });
+  }
+
+  // ── Ajustes ──
+  function optRenderSettings(box) {
+    const c = state.opt.cfg || { min_margin_pct: 10, limits: { claims: 2, cancellations: 1.5, delayed: 10 }, weekly: { enabled: false, weekday: 1, hour: 9 }, tax_pct: 0 };
+    const num = (id, v, step = '0.1') => el('input', { type: 'number', id, min: '0', step, value: String(v ?? '') });
+    const days = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+    const wd = el('select', { id: 'opt-w-day' }); days.forEach((d, i) => { const op = el('option', { value: String(i) }, d); if (i === Number(c.weekly?.weekday)) op.selected = true; wd.appendChild(op); });
+    const hr = el('select', { id: 'opt-w-hour' }); for (let h = 0; h < 24; h++) { const op = el('option', { value: String(h) }, `${String(h).padStart(2, '0')}:00`); if (h === Number(c.weekly?.hour)) op.selected = true; hr.appendChild(op); }
+    const on = el('input', { type: 'checkbox', id: 'opt-w-on' }); on.checked = !!c.weekly?.enabled;
+    box.append(
+      el('div', { class: 'form-grid opt-form' },
+        el('label', {}, 'Margem mínima (% do preço) — abaixo disso o otimizador diz "não vale"', num('opt-min-margin', c.min_margin_pct)),
+        el('label', {}, 'Imposto sobre a venda (%) — o mesmo da tela Catálogo', num('opt-tax', c.tax_pct)),
+        el('div', { class: 'cr-sub' }, 'Limites do verde (o otimizador avisa a partir de 80% do limite)'),
+        el('label', {}, 'Reclamações (%)', num('opt-l-claims', c.limits?.claims)),
+        el('label', {}, 'Canceladas por você (%)', num('opt-l-cancel', c.limits?.cancellations)),
+        el('label', {}, 'Despachos com atraso (%)', num('opt-l-delay', c.limits?.delayed)),
+        el('p', { class: 'muted small' }, 'Os valores padrão são os publicados em guias para vendedores. O Mercado Livre pode mudar os limites — ajuste se o seu painel do ML mostrar outros.'),
+        el('div', { class: 'cr-sub' }, 'Resumo semanal no Telegram'),
+        el('label', { class: 'switch-row' }, on, el('span', {}, 'Enviar toda semana: reputação, pendências, anúncios parados e as principais ações da última análise')),
+        el('div', { class: 'cr-row3' }, el('label', {}, 'Dia', wd), el('label', {}, 'Hora (Brasília)', hr))),
+      el('div', { class: 'toolbar', style: 'margin-top:12px' }, el('button', { class: 'btn green', onclick: optSaveSettings }, 'Salvar ajustes')));
+  }
+  async function optSaveSettings() {
+    const v = id => $(id)?.value;
+    const body = { min_margin_pct: v('opt-min-margin'), limits: { claims: v('opt-l-claims'), cancellations: v('opt-l-cancel'), delayed: v('opt-l-delay') },
+      weekly: { enabled: !!$('opt-w-on')?.checked, weekday: v('opt-w-day'), hour: v('opt-w-hour') } };
+    try {
+      const r = await api('/api/opt/config', { method: 'POST', body });
+      const tax = v('opt-tax');
+      if (tax !== undefined && Number(String(tax).replace(',', '.')) !== Number(state.opt.cfg?.tax_pct || 0)) await api('/api/catalog/config', { method: 'POST', body: { tax_pct: tax } });
+      state.opt.cfg = { ...r, tax_pct: Number(String(tax || 0).replace(',', '.')) || 0 };
+      for (const d of Object.values(state.opt.det)) if (d.econ) d.econ.tax_pct = state.opt.cfg.tax_pct;
+      if (state.opt.ov) { optBuild(); optRenderKpis(); optRenderTabs(); }
+      toast('Ajustes salvos', 'ok');
+    } catch (e) { toast(e.message, 'err', 7000); }
   }
 
   // ════════════ ANÁLISE DE VENDAS (Estatísticas) ════════════
