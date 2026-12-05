@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.35';
+  const PANEL_VERSION = '6.36';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -2845,6 +2845,7 @@
 
   // ════════════ CATÁLOGO ════════════
   state.catInfo = {}; state.catSettings = {}; state.catCfg = null; state.catLoading = false;
+  state.catOpen = new Set(); state.catAll = new Set(); state.catProd = {}; // v6.36: competitor list opened inside each card
   async function loadCatalogCfg() {
     try {
       const c = await api('/api/catalog/config');
@@ -3224,6 +3225,7 @@
   // winner lookup can take a few calls per catalog)
   async function catMineLoad(fresh) {
     if (state.catMineLoading) return;
+    if (fresh) state.catProd = {}; // open lists reload by themselves
     const ids = state.products.filter(p => p.catalog_listing).map(p => p.id);
     if (!ids.length) { state.catMineAt = Date.now(); catMineRender(); return; }
     state.catMineLoading = true; catMineRender();
@@ -3280,6 +3282,7 @@
     const v = state.catInfo[p.id];
     const s = state.catSettings[p.id] || { cat_min: p.cat_min || 0, cat_auto: !!p.cat_auto };
     const card = el('div', { class: `catm-card ${v?.status || ''}`, 'data-pid': p.id });
+    const pid = p.catalog_product_id || v?.catalog_product_id;
     const head = el('div', { class: 'catm-head' });
     if (/^https:\/\//.test(p.thumbnail || '')) head.appendChild(el('img', { src: p.thumbnail, alt: '', class: 'q-thumb', loading: 'lazy' }));
     const stock = p.available_quantity != null && p.available_quantity !== '?' ? ` · estoque ${p.available_quantity}` : '';
@@ -3295,7 +3298,7 @@
     else {
       cell('Seu preço', catBrl(v.current_price));
       if (v.status === 'competing' && v.price_to_win) cell('Preço para ganhar', catBrl(v.price_to_win), el('div', { class: 'muted small' }, `${catBrl(v.current_price - v.price_to_win)} abaixo do atual`));
-      const w = v.winner;
+      const w = catWinnerFull(v.winner, pid);
       if (w) {
         const who = winnerWho(w, p.id);
         if (!w.mine && w.available != null) who.appendChild(el('span', { class: 'muted small', title: 'O Mercado Livre mostra o estoque dos concorrentes por faixas' }, `estoque ${stockLabel(w.available)}`));
@@ -3306,10 +3309,24 @@
     }
     card.appendChild(grid);
     if (gap) card.appendChild(el('div', { class: 'cat-gap' }, gap));
+    // every listing in this catalog, right here: type, stock and what is left per sale (v6.36)
+    if (pid) {
+      const open = state.catOpen.has(p.id), c = state.catProd[pid];
+      const n = c?.v?.competitors?.length ? (c.v.total || c.v.competitors.length) : 0;
+      const tog = el('button', { class: `catm-expand${open ? ' open' : ''}`, type: 'button', 'aria-expanded': String(open) },
+        open ? `▴ Esconder ${n ? `os ${n} anúncios` : 'os concorrentes'}` : `▾ Ver ${n ? `os ${n} anúncios` : 'todos os concorrentes'} — tipo, estoque e quanto sobra por venda`);
+      tog.onclick = () => {
+        if (state.catOpen.has(p.id)) { state.catOpen.delete(p.id); catMineRerender(p.id); return; }
+        state.catOpen.add(p.id);
+        const cc = state.catProd[pid];
+        if (cc?.loading || (cc?.v && Date.now() - cc.at < 180000)) catMineRerender(p.id); else catCompLoad(pid);
+      };
+      card.appendChild(tog);
+      if (open) card.appendChild(catCompBox(p, v, pid));
+    }
     const foot = el('div', { class: 'catm-foot' });
     foot.appendChild(el('span', { class: 'muted small' }, s.cat_min ? `Mínimo ${catBrl(s.cat_min)}${s.cat_auto ? ' · ajuste automático ligado' : ''}` : 'Sem preço mínimo definido'));
     const acts = el('div', { class: 'catm-acts' });
-    const pid = p.catalog_product_id || v?.catalog_product_id;
     if (pid) acts.appendChild(el('button', { class: 'btn dark sm', title: 'Quanto sobra em cada preço e tipo, o que melhora a posição, análise de IA e todos os concorrentes',
       onclick: () => catOpenProduct(pid, { from: 'mine', focus: p.id }) }, '📈 Otimizar e ver concorrentes'));
     const min = Number(s.cat_min) || 0;
@@ -3321,6 +3338,147 @@
     foot.appendChild(acts);
     card.appendChild(foot);
     return card;
+  }
+  // ── v6.36: the competitor list inside each card ──
+  // Same numbers as "Otimizar e ver concorrentes" (one shared request, kept 3 min):
+  // ML fee of the category for Clássico/Premium + the shipping the seller pays.
+  // Theirs is estimated with your shipping for this same product (Full has its
+  // own quote); yours uses your own numbers. Never includes product cost or taxes
+  // of other sellers.
+  function catCompNet(x, mi, v, withCost = true) {
+    const econ = v.econ || {};
+    const price = mi ? (mi.current_price || x.price) : x.price;
+    const typ = mi ? (mi.listing_type || x.listing_type) : (ltGuess(x) === 'Premium' ? 'gold_pro' : 'gold_special');
+    // below R$ 79 the buyer pays the shipping unless the listing offers it free
+    const ship = mi ? mi.ship : x.free_shipping === false || (price < 79 && x.free_shipping !== true) ? 0
+      : x.full && econ.ship_full != null ? econ.ship_full : econ.ship_std;
+    const n = catNet(price, typ, econ.fees, ship, withCost && mi ? mi.cost : 0, withCost && mi ? v.tax_pct : 0);
+    return n ? { ...n, left: n.net ?? n.gross, guessType: !mi && !ltGuess(x) } : null;
+  }
+  // the competitor list fills what price_to_win left out about the 1st place
+  // (seller, Clássico/Premium, stock, Full) — the card shows it once loaded
+  function catWinnerFull(w, pid) {
+    const v = pid && state.catProd[pid]?.v, x = w && !w.mine && v && (v.competitors || []).find(y => y.item_id === w.item_id);
+    if (!x) return w;
+    const m = { ...w };
+    for (const k of ['seller_id', 'listing_type', 'premium', 'full', 'free_shipping', 'available', 'official', 'level', 'original_price']) if ((m[k] === undefined || m[k] === null || m[k] === '') && x[k] != null && x[k] !== '') m[k] = x[k];
+    if (x.mine) m.mine = true; else if (!m.seller && v.sellers?.[x.seller_id]) m.seller = v.sellers[x.seller_id];
+    return m;
+  }
+  // forget a loaded list (after a change): if it is open, it loads again by itself
+  function catProdDrop(pid) { if (pid && state.catProd[pid]) { delete state.catProd[pid]; } }
+  function catMineRerender(itemId) {
+    const old = document.querySelector(`#catm-list .catm-card[data-pid="${itemId}"]`), p = state.products.find(x => x.id === itemId);
+    if (old && p) old.replaceWith(catMineCard(p)); else catMineRender();
+  }
+  async function catCompLoad(pid, fresh = false) {
+    const prev = state.catProd[pid];
+    if (prev?.busy) return;
+    const c = state.catProd[pid] = { ...(prev || {}), loading: true, busy: true, error: '' };
+    const mine = () => state.products.filter(p => p.catalog_listing && (p.catalog_product_id || state.catInfo[p.id]?.catalog_product_id) === pid).map(p => p.id);
+    mine().forEach(catMineRerender);
+    try {
+      const v = await api(`/api/catalog/product?id=${encodeURIComponent(pid)}${fresh ? '&fresh=1' : ''}`);
+      if (v.error && !v.competitors) throw new Error(v.error);
+      Object.assign(c, { v, at: Date.now() });
+      if (v.rate_limited) toast('O Mercado Livre pediu uma pausa — a lista pode estar incompleta', 'warn', 6000);
+    } catch (e) { c.error = e.message || 'falha na consulta'; }
+    finally { c.loading = false; c.busy = false; }
+    if (state.catProd[pid] === c) mine().forEach(catMineRerender);
+  }
+  // "≈ R$ 676,28 / tarifa R$ 152,82 + frete R$ 19,90" — amounts never split across lines
+  function catNetCell(n, approx) {
+    const nw = t => el('span', { class: 'catm-nw' }, t);
+    const why = [' ', nw(`tarifa ${catBrl(n.fee)}`)];
+    if (n.ship != null) why.push(...(n.ship ? [' + ', nw(`frete ${catBrl(n.ship)}`)] : [' · ', nw('frete do comprador')]));
+    if (n.guessType) why.push(' · ', nw('como Clássico'));
+    return el('div', { class: 'catm-comp-net' }, el('strong', {}, `${approx ? '≈ ' : ''}${catBrl(n.left)}${n.net == null ? '*' : ''}`),
+      el('span', { class: 'muted small' }, ...why), n.profit != null ? el('span', { class: 'small catm-comp-profit' }, ` lucro ${catBrl(n.profit)}`) : '');
+  }
+  function catCompBox(p, info, pid) {
+    const box = el('div', { class: 'catm-comp' });
+    const c = state.catProd[pid];
+    // dropped after "Atualizar" or a change: loads again (only while the screen is visible)
+    if (!c && !$('catm')?.classList.contains('hidden')) { state.catProd[pid] = { loading: true }; setTimeout(() => catCompLoad(pid, true), 0); }
+    if (!c || c.loading) { box.appendChild(el('div', { class: 'muted small catm-comp-wait' }, 'Consultando os concorrentes no Mercado Livre…')); return box; }
+    if (c.error) {
+      box.append(el('div', { class: 'muted small' }, `Não consegui ver os concorrentes: ${c.error}`),
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => catCompLoad(pid, true) }, 'Tentar de novo'));
+      return box;
+    }
+    const v = c.v;
+    if (v.children?.length) { box.appendChild(el('div', { class: 'muted small' }, 'Este catálogo é uma família (cores, tamanhos…): abra "Otimizar e ver concorrentes" para escolher a variação.')); return box; }
+    const comps = v.competitors || [];
+    if (!comps.length) { box.appendChild(el('div', { class: 'muted small' }, 'O Mercado Livre não informou a lista de concorrentes deste catálogo.')); return box; }
+    const wid = info?.winner?.item_id || v.winner?.item_id;
+    const rows = comps.map(x => { const mi = x.mine ? (v.mine || []).find(m => m.item_id === x.item_id) : null; return { x, mi, n: catCompNet(x, mi, v) }; })
+      .sort((a, b) => (b.x.item_id === wid) - (a.x.item_id === wid) || a.x.price - b.x.price);
+    // summary: how many and of which type; what is left per sale — the others' average and yours
+    const others = rows.filter(r => !r.x.mine && r.n), mine = rows.filter(r => r.x.mine && r.n);
+    const nP = comps.filter(x => ltGuess(x) === 'Premium').length, nC = comps.filter(x => ltGuess(x) === 'Clássico').length, nU = comps.length - nP - nC;
+    const total = Math.max(v.total || 0, comps.length), nMine = comps.filter(x => x.mine).length;
+    const sum = el('div', { class: 'catm-comp-sum' });
+    sum.appendChild(el('div', { class: 'catm-comp-count' }, [`${total} anúncio${total === 1 ? '' : 's'} disputando`, nP ? `${nP} Premium` : '', nC ? `${nC} Clássico` : '',
+      nU ? `${nU} sem tipo informado` : '', nMine ? (nMine === 1 ? '1 é seu' : `${nMine} são seus`) : ''].filter(Boolean).join(' · ')));
+    const kpis = el('div', { class: 'catm-comp-kpis' });
+    const kpi = (label, value, sub, cls) => kpis.appendChild(el('div', { class: `catm-comp-kpi${cls ? ` ${cls}` : ''}` },
+      el('div', { class: 'muted small' }, label), el('div', { class: 'catm-comp-kpi-v' }, value), sub ? el('div', { class: 'muted small' }, sub) : ''));
+    const avgOf = l => l.reduce((a, b) => a + b, 0) / l.length;
+    let avg = null;
+    if (others.length) {
+      const lefts = others.map(r => r.n.left);
+      avg = avgOf(lefts);
+      kpi(`Sobra média dos concorrentes${others.length > 1 ? ` (${others.length})` : ''}`, `≈ ${catBrl(avg)}`, others.length > 1 ? `por venda · de ${catBrl(Math.min(...lefts))} a ${catBrl(Math.max(...lefts))}` : 'por venda');
+    }
+    if (mine.length) {
+      const diff = mine.length === 1 && avg != null ? Math.round((mine[0].n.left - avg) * 100) / 100 : null;
+      const profit = mine.some(r => r.n.profit != null) ? `lucro ${mine.map(r => r.n.profit != null ? catBrl(r.n.profit) : '—').join(' / ')}` : '';
+      kpi(mine.length > 1 ? 'A sua sobra (cada anúncio seu)' : 'A sua sobra', mine.map(r => catBrl(r.n.left)).join(' / '),
+        [diff == null ? 'por venda' : Math.abs(diff) < 0.01 ? 'igual à média' : `${catBrl(Math.abs(diff))} ${diff > 0 ? 'acima' : 'abaixo'} da média`, profit].filter(Boolean).join(' · '), 'mine');
+    }
+    const byType = t => { const l = others.filter(r => !r.n.guessType && ltGuess(r.x) === t).map(r => r.n.left); return l.length ? el('div', {}, `${t} ≈ ${catBrl(avgOf(l))}`) : null; };
+    const types = [byType('Premium'), byType('Clássico')].filter(Boolean);
+    if (types.length > 1) kpi('Média por tipo (concorrentes)', el('div', { class: 'catm-comp-types' }, ...types), 'por venda');
+    if (kpis.childNodes.length) sum.appendChild(kpis);
+    const econ = v.econ || {}, rate = econ.fees?.hi || econ.fees?.lo;
+    if (rate) {
+      // the fee of each type: % of the price (+ a fixed part per sale, which Mercado Livre charges below R$ 79)
+      const pct = x => x ? `${String(Math.round(x.pct * 100) / 100).replace('.', ',')}% do preço${x.fixed > 0 ? ` + ${catBrl(x.fixed)}` : ''}` : '?';
+      const lo = econ.fees?.hi && econ.fees?.lo, loFixed = lo && (lo.gold_special?.fixed || lo.gold_pro?.fixed);
+      const loNote = loFixed && !(rate.gold_special?.fixed > 0) ? ` (abaixo de R$ 79: + ${catBrl(loFixed)} por venda)` : '';
+      const ref = econ.ship_ref ? ((v.mine || []).some(m => m.item_id === econ.ship_ref) ? 'o seu anúncio' : 'um anúncio deste catálogo') : '';
+      sum.appendChild(el('div', { class: 'muted small' },
+        `Tarifa do Mercado Livre nesta categoria: Clássico ${pct(rate.gold_special)} · Premium ${pct(rate.gold_pro)}${loNote}. ` +
+        (econ.ship_std != null ? `Frete que o vendedor paga ≈ ${catBrl(econ.ship_std)} por venda (referência: ${ref})${econ.ship_full != null ? ` · no Full ≈ ${catBrl(econ.ship_full)}` : ''}. Abaixo de R$ 79, sem frete grátis, o frete é do comprador.` : 'Frete não calculado: a sobra fica antes do frete (*).')));
+    }
+    const all = state.catAll.has(pid), LIM = 8;
+    const shown = all ? rows : rows.filter((r, i) => i < LIM || r.x.mine);
+    const head = ['Vendedor', 'Preço', 'Tipo', 'Estoque', 'Sobra por venda ≈', 'Vantagens'];
+    const t = el('table', { class: 'catm-comp-table' });
+    t.appendChild(el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))));
+    const tb = el('tbody');
+    shown.forEach(({ x, mi, n }) => {
+      const isW = x.item_id === wid;
+      const cells = [
+        el('div', { class: 'catm-comp-who' }, isW ? el('span', { class: 'cat-chip gold', title: 'Quem aparece em 1º lugar na página do catálogo agora' }, '🥇 1º lugar') : '',
+          x.mine ? el('span', { class: 'cat-chip ok' }, x.item_id === p.id ? 'você (este anúncio)' : 'você (outro anúncio)') : sellerTag(v.sellers?.[x.seller_id], x.level),
+          el('a', { class: 'muted small', href: itemUrl(x.item_id), target: '_blank', rel: 'noopener', title: 'Abrir o anúncio no Mercado Livre' }, `${x.item_id} ↗`)),
+        el('span', {}, el('strong', {}, catBrl(mi ? (mi.current_price || x.price) : x.price)), x.original_price ? el('s', { class: 'muted small' }, ` ${catBrl(x.original_price)}`) : ''),
+        typeChip(x) || el('span', { class: 'muted small', title: 'O Mercado Livre não informou o tipo — a sobra foi calculada como Clássico' }, '—'),
+        el('span', { title: mi ? 'Seu estoque exato' : 'O Mercado Livre mostra o estoque dos concorrentes por faixas' }, mi && mi.stock != null ? stockLabel(mi.stock, true) : stockLabel(x.available)),
+        n ? catNetCell(n, !mi) : el('span', { class: 'muted small' }, '—'),
+        perkChips(x, false),
+      ];
+      tb.appendChild(el('tr', { class: `${isW ? 'win' : ''} ${x.mine ? 'mine' : ''}` }, ...cells.map((cv, i) => el('td', { 'data-label': head[i] }, cv))));
+    });
+    t.appendChild(tb);
+    box.append(sum, el('div', { class: 'catm-comp-wrap' }, t));
+    const foot = el('div', { class: 'catm-comp-foot muted small' });
+    if (rows.length > shown.length || all) foot.appendChild(el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { if (all) state.catAll.delete(pid); else state.catAll.add(pid); catMineRerender(p.id); } }, all ? 'Mostrar menos' : `Ver todos os ${rows.length}`));
+    foot.appendChild(el('span', {}, `A sobra é por venda, antes do custo do produto e de impostos. A dos concorrentes é estimada com a tarifa da categoria e o seu frete (a reputação de cada um muda o desconto no frete). Estoque dos concorrentes: faixas informadas pelo Mercado Livre.${v.total > comps.length ? ` Mostrando os ${comps.length} primeiros.` : ''}`));
+    foot.appendChild(el('button', { class: 'btn ghost sm', type: 'button', title: 'Buscar de novo no Mercado Livre', onclick: () => catCompLoad(pid, true) }, '↻'));
+    box.appendChild(foot);
+    return box;
   }
   // change the price to any value (winning or not); below your minimum it asks again
   async function catSetPrice(p, from, to, after, okLabel = 'Aplicar') {
@@ -3336,6 +3494,7 @@
         r = await send(true);
       }
       p.price = r.price; delete state.catCosts[p.id];
+      catProdDrop(p.catalog_product_id || state.catInfo[p.id]?.catalog_product_id);
       toast(`Preço atualizado: ${catBrl(r.price)}`, 'ok');
       const x = await api(`/api/catalog?ids=${p.id}&winners=1&fresh=1`).catch(() => null);
       if (x?.items) Object.assign(state.catInfo, x.items);
@@ -3426,6 +3585,8 @@
     try {
       const v = await api(`/api/catalog/product?id=${encodeURIComponent(id)}${opts.fresh ? '&fresh=1' : ''}`);
       state.catDetail = v;
+      // the list inside the cards shows the same (and just as fresh) data
+      if (Array.isArray(v.competitors) && v.competitors.length && !v.children?.length && !v.rate_limited) state.catProd[v.id || id] = { v, at: Date.now() };
       catRenderDetail(v);
     } catch (e) { det.innerHTML = ''; det.appendChild(el('div', { class: 'cr-warn err' }, e.message)); }
   }
@@ -3555,10 +3716,8 @@
         tr.appendChild(el('td', {}, el('strong', {}, catBrl(x.price)), x.original_price ? el('s', { class: 'muted small' }, ` ${catBrl(x.original_price)}`) : ''));
         tr.appendChild(el('td', {}, typeChip(x) || el('span', { class: 'muted small', title: 'O Mercado Livre não informou o tipo deste anúncio' }, '—')));
         // what is left: yours with your own numbers; theirs estimated with the same fee and your shipping
-        const typ = mi ? mi.listing_type : (ltGuess(x) === 'Premium' ? 'gold_pro' : 'gold_special');
-        const ship = mi ? mi.ship : x.free_shipping === false ? 0 : x.full && econ.ship_full != null ? econ.ship_full : econ.ship_std;
-        const n = catNet(mi ? (mi.current_price || x.price) : x.price, typ, fees, ship);
-        tr.appendChild(el('td', { class: 'cat-net', title: n ? `tarifa ${catBrl(n.fee)}${n.ship != null ? ` + frete ${catBrl(n.ship)}` : ' (frete não calculado)'}${!ltOf(x) && !mi ? ' · tipo não informado: calculado como Clássico' : ''}` : '' },
+        const n = catCompNet(x, mi, v, false);
+        tr.appendChild(el('td', { class: 'cat-net', title: n ? `tarifa ${catBrl(n.fee)}${n.ship != null ? ` + frete ${catBrl(n.ship)}` : ' (frete não calculado)'}${n.guessType ? ' · tipo não informado: calculado como Clássico' : ''}` : '' },
           n ? `${mi ? '' : '≈ '}${catBrl(n.net ?? n.gross)}${n.net == null ? '*' : ''}` : '—'));
         tr.appendChild(el('td', { title: mi ? 'Seu estoque exato' : 'O Mercado Livre mostra o estoque dos concorrentes por faixas' }, mi && mi.stock != null ? stockLabel(mi.stock, true) : stockLabel(x.available)));
         tr.appendChild(el('td', {}, x.mine ? el('span', { class: 'cat-chip ok' }, 'você') : sellerTag(sellers[x.seller_id], x.level, true)));
@@ -3698,6 +3857,7 @@
       const r = await api('/api/catalog/action', { method: 'POST', body: { item_id: mi.item_id, action, value } });
       toast(`Feito: ${r.done}`, 'ok', 5000);
       if (action === 'listing_type') { const p = state.products.find(x => x.id === mi.item_id); if (p) p.listing_type_id = value; }
+      catProdDrop(v.id);
       catOpenProduct(v.id, { fresh: true, focus: mi.item_id });
     } catch (e) { toast(e.message, 'err', 9000); btn.disabled = false; }
   }
@@ -3714,6 +3874,8 @@
         await api('/api/product', { method: 'POST', body: { item_id: mi.item_id, cat_cost: cost.value === '' ? '' : num(cost.value) } });
         if (num(tax.value) !== (Number(v.tax_pct) || 0)) await api('/api/catalog/config', { method: 'POST', body: { tax_pct: num(tax.value) } });
         mi.cost = num(cost.value); v.tax_pct = num(tax.value);
+        // the lists open in the cards use the same cost and tax
+        for (const c of Object.values(state.catProd)) if (c.v) { c.v.tax_pct = v.tax_pct; (c.v.mine || []).forEach(m => { if (m.item_id === mi.item_id) m.cost = mi.cost; }); }
         (mi.scenarios || []).forEach(s => { s.profit = s.net != null && mi.cost > 0 ? Math.round((s.net - mi.cost - s.price * v.tax_pct / 100) * 100) / 100 : null; });
         const p = state.products.find(x => x.id === mi.item_id); if (p) p.cat_cost = mi.cost;
         toast('Custo salvo', 'ok');

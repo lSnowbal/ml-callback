@@ -1401,3 +1401,49 @@ body { background: var(--bg-grad); }
   .cr-ai-row #cr-ai-gtin, .cr-ai-row input, .cr-ai-row .btn { flex: 1 1 100%; }
   .cr-pf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ─── v6.36: concorrentes dentro de cada catálogo (tipo, estoque e quanto sobra) ─── */
+.catm-expand { justify-self: start; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px dashed var(--border-strong); background: transparent; color: var(--accent-2); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.catm-expand:hover, .catm-expand.open { background: var(--surface-2); border-style: solid; }
+.catm-comp { display: grid; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.catm-comp-sum { display: grid; gap: 8px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.catm-comp-count { font-weight: 600; }
+.catm-comp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.catm-comp-kpi { padding: 8px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); min-width: 0; }
+.catm-comp-kpi.mine { border-color: rgba(10,132,255,.5); }
+.catm-comp-kpi-v { font-size: 17px; font-weight: 700; line-height: 1.3; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.catm-comp-types { font-size: 14px; }
+.catm-nw { white-space: nowrap; }
+.catm-comp-wrap { overflow-x: auto; min-width: 0; }
+.catm-comp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.catm-comp-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.catm-comp-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.catm-comp-table tr:last-child td { border-bottom: 0; }
+.catm-comp-table tr.win td { background: rgba(0,166,80,.09); }
+.catm-comp-table tr.mine td { background: rgba(10,132,255,.09); }
+.catm-comp-table td:nth-child(2), .catm-comp-table td:nth-child(4) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.catm-comp-table td:nth-child(2) s { display: block; }
+.catm-comp-who { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-width: 0; }
+.catm-comp-who a { color: var(--accent-2); }
+.catm-comp-net strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.catm-comp-net .muted { display: block; line-height: 1.35; }
+.catm-comp-profit { display: block; color: #00a650; font-weight: 600; }
+.catm-comp-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; line-height: 1.45; }
+.catm-comp-foot > span { flex: 1 1 260px; min-width: 0; }
+.cat-chip.gold { background: rgba(245,196,0,.18); color: #f5c400; font-weight: 600; }
+[data-theme="light"] .cat-chip.gold { color: #8a6a00; background: rgba(245,196,0,.22); }
+@media (min-width: 641px) { .catm-comp-table { min-width: 700px; } }
+@media (max-width: 640px) {
+  .catm-comp { padding: 8px; }
+  .catm-comp-table thead { display: none; }
+  .catm-comp-table, .catm-comp-table tbody { display: block; width: 100%; }
+  .catm-comp-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+  .catm-comp-table tr:last-child { border-bottom: 0; }
+  .catm-comp-table td { display: block; border: 0; padding: 0; min-width: 0; white-space: normal !important; overflow-wrap: anywhere; }
+  .catm-comp-table td:nth-child(1), .catm-comp-table td:nth-child(5), .catm-comp-table td:nth-child(6) { grid-column: 1 / -1; }
+  .catm-comp-table td:not(:first-child)::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
+  .catm-comp-table tr.win td, .catm-comp-table tr.mine td { background: transparent; }
+  .catm-comp-table tr.win { background: rgba(0,166,80,.09); border-radius: 8px; }
+  .catm-comp-table tr.mine { background: rgba(10,132,255,.09); border-radius: 8px; }
+  .catm-expand { width: 100%; justify-content: center; text-align: center; }
+}
