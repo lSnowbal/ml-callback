@@ -1496,6 +1496,37 @@ a:hover { text-decoration: underline; }
 .agent-more > div { margin-top: 8px; }
 .agent-key-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
 .agent-key-row code { padding: 2px 8px; border-radius: 6px; background: var(--surface); user-select: all; }
+/* v6.38: Mac / Windows / code sections, model chips and the download from the panel */
+.agent-sec { border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
+.agent-sec > summary { cursor: pointer; padding: 9px 12px; font-size: 13px; font-weight: 600; color: var(--text); list-style: none; display: flex; align-items: center; gap: 8px; }
+.agent-sec > summary::-webkit-details-marker { display: none; }
+.agent-sec > summary::before { content: ''; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; flex-shrink: 0; }
+.agent-sec[open] > summary::before { transform: rotate(45deg); }
+.agent-sec > summary:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; border-radius: 10px; }
+.agent-sec > :not(summary) { margin: 0 12px 10px; }
+.agent-sec > .agent-steps { margin-left: 32px; }
+.agent-sub { margin-top: 8px; }
+.agent-foot { margin-top: 2px; }
+.agent-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.agent-chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.agent-chip:hover { border-color: var(--accent-2); }
+.agent-chip.on { border-color: var(--accent-2); background: rgba(10,132,255,.12); color: var(--accent-2-text); font-weight: 600; }
+.agent-chip:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+#ai-model-hint .btn { margin-left: 4px; }
+.agent-pull { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: grid; gap: 6px; }
+.agent-pull progress { width: 100%; height: 8px; accent-color: var(--accent-2); }
+.agent-ok { color: var(--accent-text); }
+
+/* v6.38: settings sections open and close */
+.block.sec > .block-head h2 { margin: 0; }
+.sec-toggle { display: inline-flex; align-items: center; gap: 10px; padding: 0; margin: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.sec-toggle:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 4px; border-radius: 6px; }
+.sec-chev { width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; flex-shrink: 0; margin-top: -3px; }
+.sec-closed .sec-chev { transform: rotate(-45deg); margin-top: 0; }
+.block.sec-closed { padding-top: 14px; padding-bottom: 14px; }
+.block.sec-closed > .block-head { margin-bottom: 0; }
+.block.sec-closed > .sec-body { display: none; }
+.screen[data-screen="config"] > .templates-section { margin: 0 0 18px; }
 
 .aitpl { margin: 8px 0 4px; }
 .aitpl.compact { margin-top: 4px; }

@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.37';
+  const PANEL_VERSION = '6.38';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -227,6 +227,7 @@
       catch (e) { console.error(`[initApp] erro em ${label}:`, e); }
     };
     safe('setupNav', setupNav);
+    safe('setupConfigSections', setupConfigSections);
     safe('setupTheme', setupTheme);
     safe('setupActions', setupActions);
     safe('setupKeyboard', setupKeyboard);
@@ -244,6 +245,43 @@
       if (savedAccent) applyAccent(savedAccent);
     });
     safe('handleOAuthCallback', handleOAuthCallback);
+  }
+
+  // ─── Configurações: each block opens and closes (v6.38) ─────────
+  // The main ones start open; the choice for each block is remembered in this browser.
+  const CFG_SECS_KEY = 'mlas_cfg_secs';
+  const CFG_OPEN = new Set(['accounts-block', 'ai-block']);
+  function setupConfigSections() {
+    const scr = document.querySelector('.screen[data-screen="config"]');
+    if (!scr || scr.dataset.secs) return;
+    scr.dataset.secs = '1';
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(CFG_SECS_KEY) || '{}') || {}; } catch { /* dado corrompido: usa o padrão */ }
+    const remember = (key, open) => {
+      try { const all = JSON.parse(localStorage.getItem(CFG_SECS_KEY) || '{}') || {}; all[key] = open; localStorage.setItem(CFG_SECS_KEY, JSON.stringify(all)); } catch { /* modo privado */ }
+    };
+    scr.querySelectorAll(':scope > .block').forEach(b => {
+      const head = b.querySelector(':scope > .block-head'), h2 = head?.querySelector('h2');
+      if (!h2) return;
+      const title = h2.textContent.trim();
+      const key = b.id || `sec-${title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+      const body = el('div', { class: 'sec-body', id: `${key}-body` });
+      while (head.nextSibling) body.appendChild(head.nextSibling);
+      b.appendChild(body);
+      const btn = el('button', { type: 'button', class: 'sec-toggle', 'aria-controls': body.id }, el('span', { class: 'sec-chev', 'aria-hidden': 'true' }), title);
+      h2.textContent = '';
+      h2.appendChild(btn);
+      b.classList.add('sec');
+      b.dataset.sec = key;
+      const set = open => { b.classList.toggle('sec-closed', !open); btn.setAttribute('aria-expanded', String(open)); };
+      set(key in saved ? !!saved[key] : CFG_OPEN.has(key));
+      btn.addEventListener('click', () => { const open = b.classList.contains('sec-closed'); set(open); remember(key, open); });
+      // another button of the header (e.g. "+ Adicionar outra conta") opens the block too
+      head.addEventListener('click', e => {
+        const other = e.target.closest('button');
+        if (other && other !== btn && b.classList.contains('sec-closed')) { set(true); remember(key, true); }
+      });
+    });
   }
 
   // ─── Theme ──────────────────────────────────────────────────────
@@ -2424,6 +2462,10 @@
     on('btn-agent-copy', 'click', () => copy($('ai-agent-cmd')?.textContent, 'Comando'));
     on('btn-agent-key-copy', 'click', () => copy($('ai-agent-key')?.textContent, 'Código'));
     on('btn-agent-manual-copy', 'click', () => copy($('ai-agent-manual')?.textContent, 'Comando'));
+    on('btn-agent-copy-win', 'click', () => copy($('ai-agent-cmd-win')?.textContent, 'Comando'));
+    $$('.agent-sec > summary').forEach(sm => sm.addEventListener('click', () => { state.agentSecTouched = true; }));
+    on('btn-agent-rm-mac-copy', 'click', () => copy($('ai-agent-rm-mac')?.textContent, 'Comando'));
+    on('btn-agent-rm-win-copy', 'click', () => copy($('ai-agent-rm-win')?.textContent, 'Comando'));
     on('btn-agent-key-new', 'click', async () => {
       if (!await confirm('Gerar outro código', 'O código atual para de funcionar: o computador com o agente fica desconectado até você rodar o comando novo nele.', 'Gerar outro', true)) return;
       await loadAgentSetup(true);
@@ -4221,54 +4263,135 @@
     } catch (e) { toast(e.message, 'err'); }
   }
 
+  // "qwen4" and "qwen4:latest" are the same model in Ollama
+  const modelBase = m => String(m || '').trim().replace(/:latest$/, '');
+  const verNum = v => { const m = String(v || '').match(/^(\d+)\.(\d+)/); return m ? Number(m[1]) * 1000 + Number(m[2]) : 0; };
   async function loadAgentStatus() {
     const box = $('ai-agent-status');
     if (!box) return;
-    try {
-      const st = await api('/api/ai/agent/status');
-      const mins = st.last_seen ? Math.max(0, Math.round((Date.now() - st.last_seen) / 60000)) : null;
-      box.textContent = st.online
-        ? `🟢 conectado (sinal há ${mins} min — o agente avisa a cada 20 min) · ${st.pending} na fila · ${st.done_24h} respondidas em 24h`
-        : (st.last_seen ? `🔴 sem sinal desde ${new Date(st.last_seen).toLocaleString('pt-BR')} · ${st.pending} na fila`
-                        : '🔴 nenhum computador conectou ainda');
-      // which computers have the agent, and the models each one has
-      const list = $('ai-agent-computers');
-      if (list) {
-        list.innerHTML = '';
-        const recent = (st.computers || []).filter(c => Date.now() - c.seen < 7 * 86400000);
-        recent.forEach(c => {
-          const ago = Math.max(0, Math.round((Date.now() - c.seen) / 60000));
-          const on = Date.now() - c.seen < 75 * 60000 && st.online;
-          list.appendChild(el('div', { class: `agent-pc ${on ? 'on' : ''}` }, el('span', {}, on ? '🟢' : '⚪'), el('strong', {}, c.host),
-            el('span', { class: 'muted small' }, ` · ${c.platform === 'darwin' ? 'Mac' : c.platform === 'win32' ? 'Windows' : c.platform || 'computador'}${c.version ? ` · agente v${c.version}` : ''}`
-              + `${c.default_model ? ` · modelo ${c.default_model}` : ''} · ${ago < 60 ? `visto há ${ago} min` : `visto ${new Date(c.seen).toLocaleString('pt-BR')}`}`)));
+    let st;
+    try { st = await api('/api/ai/agent/status'); } catch { box.textContent = ''; return; }
+    const now = Date.now();
+    const mins = st.last_seen ? Math.max(0, Math.round((now - st.last_seen) / 60000)) : null;
+    box.textContent = st.online
+      ? `🟢 conectado (sinal há ${mins} min) · ${st.pending} na fila · ${st.done_24h} respondidas em 24h`
+      : (st.last_seen ? `🔴 sem sinal desde ${new Date(st.last_seen).toLocaleString('pt-BR')} · ${st.pending} na fila`
+                      : '🔴 nenhum computador conectou ainda');
+    // which computers have the agent, and the models each one has
+    const recent = (st.computers || []).filter(c => now - c.seen < 7 * 86400000);
+    const isOn = c => now - c.seen < 75 * 60000 && st.online;
+    const list = $('ai-agent-computers');
+    if (list) {
+      list.innerHTML = '';
+      recent.forEach(c => {
+        const ago = Math.max(0, Math.round((now - c.seen) / 60000));
+        list.appendChild(el('div', { class: `agent-pc ${isOn(c) ? 'on' : ''}` }, el('span', {}, isOn(c) ? '🟢' : '⚪'), el('strong', {}, c.host),
+          el('span', { class: 'muted small' }, ` · ${c.platform === 'darwin' ? 'Mac' : c.platform === 'win32' ? 'Windows' : c.platform || 'computador'}${c.version ? ` · agente v${c.version}` : ''}`
+            + `${c.default_model ? ` · modelo ${c.default_model}` : ''} · ${ago < 60 ? `visto há ${ago} min` : `visto ${new Date(c.seen).toLocaleString('pt-BR')}`}`)));
+      });
+      if ((st.active_computers || 0) > 1) list.appendChild(el('div', { class: 'agent-warn' },
+        `⚠ ${st.active_computers} computadores com o agente ligado. Eles dividem as perguntas e você não sabe qual respondeu — deixe só um (no outro, use "Desinstalar" em "Código do agente e desinstalar").`));
+    }
+    // install steps: open while no computer is connected, folded once one connects
+    // (until you open or close them yourself)
+    const none = !recent.some(isOn);
+    if (!state.agentSecTouched && state.agentSecNone !== none) {
+      state.agentSecNone = none;
+      if ($('agent-sec-mac')) $('agent-sec-mac').open = none;
+      if ($('agent-sec-win')) $('agent-sec-win').open = false;
+    }
+    if ($('ai-provider')?.value !== 'local_agent') return;
+    // the models of the computers: in the list of "Modelo" and as one-click chips
+    const models = [...new Set(recent.flatMap(c => c.models || []))];
+    const dl = $('ai-model-list');
+    if (dl) { dl.innerHTML = ''; models.forEach(m => dl.appendChild(el('option', { value: modelBase(m) }))); }
+    const want = modelBase($('ai-model')?.value);
+    // the computers that answer now (or the last one seen)
+    const pool = recent.filter(isOn).length ? recent.filter(isOn) : recent.slice(0, 1);
+    const chips = $('ai-model-chips');
+    if (chips) {
+      chips.innerHTML = '';
+      chips.classList.toggle('hidden', !models.length);
+      if (models.length) {
+        chips.appendChild(el('span', { class: 'muted small' }, recent.length > 1 ? 'Nos seus computadores:' : `No ${recent[0].host}:`));
+        models.forEach(m => {
+          const b = modelBase(m), cur = want ? b === want : pool.some(c => modelBase(c.default_model) === b);
+          chips.appendChild(el('button', { type: 'button', class: `agent-chip${cur ? ' on' : ''}`, 'aria-pressed': String(cur), title: cur ? 'Em uso' : 'Usar este modelo',
+            onclick: () => { const i = $('ai-model'); i.value = b; i.dispatchEvent(new Event('change', { bubbles: true })); } }, b, cur ? ' ✓' : ''));
         });
-        if ((st.active_computers || 0) > 1) list.appendChild(el('div', { class: 'agent-warn' },
-          `⚠ ${st.active_computers} computadores com o agente ligado. Eles dividem as perguntas e você não sabe qual respondeu — deixe só um (no outro: feche o agente ou rode o comando com "remover" no lugar do código).`));
-        // the models of the computers, to pick in "Modelo"
-        const dl = $('ai-model-list');
-        if (dl && ($('ai-provider')?.value === 'local_agent')) {
-          dl.innerHTML = '';
-          [...new Set(recent.flatMap(c => c.models || []))].forEach(m => dl.appendChild(el('option', { value: m })));
-          const want = ($('ai-model')?.value || '').trim(), have = recent.flatMap(c => c.models || []);
-          const mh = $('ai-model-hint');
-          if (mh) mh.textContent = want && have.length && !have.includes(want) && !have.includes(`${want}:latest`)
-            ? `⚠ O computador não tem o modelo "${want}". Ele vai usar o dele (${recent[0]?.default_model || 'padrão'}). Para usar este: no Terminal, ollama pull ${want}`
-            : AGENT_MODEL_HINT;
-        }
       }
-    } catch { box.textContent = ''; }
+    }
+    const mh = $('ai-model-hint');
+    if (mh) {
+      mh.innerHTML = '';
+      const pr = st.pull_request;
+      const lacking = want ? pool.filter(c => !(c.models || []).some(m => modelBase(m) === want)) : [];
+      if (lacking.length) {
+        const who = lacking.map(c => c.host);
+        mh.append(`⚠ ${who.length > 1 ? `O ${who.slice(0, -1).join(', o ')} e o ${who.at(-1)} não têm` : `O ${who[0]} não tem`} o modelo "${want}" — até ter, usa${who.length > 1 ? 'm' : ''} o padrão. `);
+        for (const c of lacking) {
+          const busy = c.pull?.status === 'baixando' || (pr && pr.host === c.host);
+          if (verNum(c.version) < 6038) mh.append(el('span', {}, `Para baixar pelo painel, atualize o agente do ${c.host} (rode o comando de instalação de novo) — ou nele: ollama pull ${want}. `));
+          else if (!busy) mh.append(el('button', { class: 'btn blue sm', type: 'button', onclick: () => agentPull(want, c.host) }, `⬇ Baixar no ${c.host}`));
+        }
+      } else mh.textContent = AGENT_MODEL_HINT;
+    }
+    agentPullUI(st, recent);
   }
-  // the code of the agent and the command to paste in the Mac's Terminal
+  // a model download asked in the panel: waiting, progress, result
+  function agentPullUI(st, recent) {
+    const box = $('ai-model-pull'); if (!box) return;
+    clearTimeout(state.agentPullT);
+    box.innerHTML = '';
+    const now = Date.now(), pr = st.pull_request;
+    const running = recent.filter(c => c.pull && (c.pull.status === 'baixando' || now - Number(c.pull.at || 0) < 30 * 60000));
+    let poll = false;
+    for (const c of running) {
+      const p = c.pull;
+      if (p.status === 'baixando') {
+        poll = true;
+        const pct = p.total ? Math.floor(p.completed / p.total * 100) : 0;
+        box.append(el('div', { class: 'small' }, `⬇ Baixando ${modelBase(p.model)} no ${c.host}${p.total ? `: ${pct}% de ${(p.total / 1e9).toFixed(1).replace('.', ',')} GB` : '…'}`),
+          el('progress', { max: '100', value: String(pct), 'aria-label': `Download de ${modelBase(p.model)}` }),
+          el('div', { class: 'muted small' }, 'As perguntas continuam sendo respondidas com o modelo atual enquanto baixa. Pode sair desta tela.'));
+      } else if (p.status === 'ok') {
+        const using = modelBase($('ai-model')?.value) === modelBase(p.model);
+        box.append(el('div', { class: 'small agent-ok' }, `✓ ${modelBase(p.model)} baixado no ${c.host}. `,
+          using ? 'Clique em "Salvar configuração de IA" para usar.' : el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { const i = $('ai-model'); i.value = modelBase(p.model); i.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Usar este modelo')));
+      } else if (p.status === 'erro') {
+        box.append(el('div', { class: 'small aitpl-err' }, `✗ Não deu para baixar ${modelBase(p.model)} no ${c.host}: ${p.error || 'erro desconhecido'}`));
+      }
+    }
+    if (pr && !running.some(c => c.pull?.id === pr.id)) {
+      poll = true;
+      box.append(el('div', { class: 'small' }, `⏳ Pedido enviado: ${pr.host ? `o ${pr.host}` : 'o computador'} começa a baixar ${modelBase(pr.model)} ${st.online ? 'em até 30 segundos' : 'quando estiver ligado'}. `,
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: async () => { try { await api('/api/ai/agent/pull', { method: 'POST', body: { cancel: true } }); loadAgentStatus(); } catch (e) { toast(e.message, 'err'); } } }, 'Cancelar')));
+    }
+    box.classList.toggle('hidden', !box.childElementCount);
+    // keep it fresh while something is on its way (only while this screen is open)
+    if (poll) state.agentPullT = setTimeout(() => { if (!$('ai-agent-box')?.closest('.screen')?.classList.contains('hidden')) loadAgentStatus(); }, 10000);
+  }
+  async function agentPull(model, host) {
+    try {
+      await api('/api/ai/agent/pull', { method: 'POST', body: { model, host } });
+      toast(`Pedido enviado: o ${host} vai baixar ${model}`, 'ok', 5000);
+    } catch (e) { toast(e.message, 'err', 7000); }
+    loadAgentStatus();
+  }
+  // the code of the agent and the commands to paste (Mac: Terminal; Windows: PowerShell)
   async function loadAgentSetup(rotate = false) {
     const cmd = $('ai-agent-cmd'); if (!cmd) return;
     try {
       let k = rotate ? null : await api('/api/ai/agent/key');
       if (!k?.key) k = await api('/api/ai/agent/key', { method: 'POST', body: { rotate } });
       state.agentKey = k;
+      const put = (id, t) => { if ($(id)) $(id).textContent = t; };
       cmd.textContent = `curl -fsSL "${k.install_url}" | bash -s -- ${k.key}`;
-      if ($('ai-agent-key')) $('ai-agent-key').textContent = k.key;
-      if ($('ai-agent-manual')) $('ai-agent-manual').textContent = `MLAS_WORKER=${k.server} MLAS_SECRET=${k.key} node ml-sender-agent.js`;
+      put('ai-agent-cmd-win', `curl.exe -fsSL "${k.agent_url}" -o "$HOME\\ml-sender-agent.js"; node "$HOME\\ml-sender-agent.js" --instalar ${k.server} ${k.key}`);
+      put('ai-agent-key', k.key);
+      put('ai-agent-rm-mac', `curl -fsSL "${k.install_url}" | bash -s -- remover`);
+      put('ai-agent-rm-win', 'node "$HOME\\ml-agent\\ml-sender-agent.js" --remover');
+      put('ai-agent-manual', `MLAS_WORKER=${k.server} MLAS_SECRET=${k.key} node ml-sender-agent.js`);
       if ($('ai-agent-file')) $('ai-agent-file').href = k.agent_url;
     } catch (e) { cmd.textContent = `Não consegui gerar o código: ${e.message}`; }
   }
@@ -4599,12 +4722,13 @@
       { label: 'Claude Haiku 5.5 (barato e rápido)', model: 'claude-haiku-5-5' },
       { label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' },
     ],
-    // the model of the Ollama in your computer; empty = the one the installer chose
+    // the model of the Ollama in your computer; empty = the one it already uses
     local_agent: [
-      { label: 'O modelo instalado no computador (recomendado)', model: '' },
-      { label: 'Qwen3 30B — Mac com 32 GB ou mais de memória', model: 'qwen3:30b-a3b-instruct-2507-q4_K_M' },
-      { label: 'Gemma 3 12B — 16 GB de memória', model: 'gemma3:12b' },
-      { label: 'Llama 3.2 3B — 8 GB (respostas mais simples)', model: 'llama3.2:3b' },
+      { label: 'O modelo que o computador já usa (recomendado)', model: '' },
+      { label: 'Qwen 4 — 37 GB, para 48 GB de memória ou mais', model: 'qwen4' },
+      { label: 'Qwen3 30B — 19 GB, para 32 GB de memória', model: 'qwen3:30b-a3b-instruct-2507-q4_K_M' },
+      { label: 'Gemma 3 12B — 8 GB, para 16 GB de memória', model: 'gemma3:12b' },
+      { label: 'Llama 3.2 3B — 2 GB, para 8 GB (respostas mais simples)', model: 'llama3.2:3b' },
     ],
   };
   const AI_HINTS = {
@@ -4612,11 +4736,11 @@
     openai_compat: 'Qualquer serviço que fale o protocolo da OpenAI. Para IA local, o PC precisa ficar ligado e acessível pela internet (Cloudflare Tunnel). Modelos pequenos erram mais o formato — nesse caso a resposta vira sugestão em vez de envio automático.',
     openai: 'Serviço pago por uso. Custa frações de centavo por resposta no seu volume.',
     anthropic: 'Serviço pago por uso, com endpoint próprio. A assinatura do Claude Pro não serve aqui — é preciso chave da API.',
-    local_agent: 'A IA roda no seu computador (Ollama). Não tem custo por resposta; o computador precisa estar ligado. Instale com o comando abaixo.',
+    local_agent: 'A IA roda no seu computador (Ollama). Não tem custo por resposta; o computador precisa estar ligado. Para instalar, abra "Instalar no Mac" ou "Instalar no Windows" abaixo.',
   };
-  const AGENT_MODEL_HINT = 'Nome do modelo no Ollama do computador (ex.: qwen3:30b-a3b-instruct-2507-q4_K_M). Vazio = o que o instalador escolheu. Se o computador não tiver o modelo escolhido, ele usa o dele e avisa.';
+  const AGENT_MODEL_HINT = 'Clique num modelo acima ou digite o nome de qualquer modelo do Ollama (ex.: qwen4, gemma3:12b). Vazio = o que o computador já usa. Depois clique em "Salvar configuração de IA" — vale a partir da próxima pergunta.';
   const AI_MODEL_PH = { workers_ai: '@cf/meta/llama-3.1-8b-instruct', openai_compat: 'nome do modelo no provedor', openai: 'gpt-4o-mini', anthropic: 'claude-haiku-5-5',
-    local_agent: 'vazio = o modelo que o instalador escolheu' };
+    local_agent: 'vazio = o modelo que o computador já usa' };
 
   function applyAIProviderUI() {
     const prov = $('ai-provider')?.value || 'openai';
@@ -4640,7 +4764,10 @@
       mh.classList.toggle('hidden', prov !== 'local_agent');
       mh.textContent = AGENT_MODEL_HINT;
     }
-    if (prov !== 'local_agent') { const dl = $('ai-model-list'); if (dl) dl.innerHTML = ''; }
+    if (prov !== 'local_agent') {
+      const dl = $('ai-model-list'); if (dl) dl.innerHTML = '';
+      show('ai-model-chips', false); show('ai-model-pull', false); clearTimeout(state.agentPullT);
+    }
   }
 
   async function loadAIConfig() {

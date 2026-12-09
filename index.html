@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6370">
+<link rel="stylesheet" href="style.css?v=6380">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -911,7 +911,7 @@
     <section class="screen hidden" data-screen="config">
       <div class="screen-head">
         <h1>Configurações</h1>
-        <p class="muted">Credenciais, contas, preferências e ferramentas</p>
+        <p class="muted">Credenciais, contas, preferências e ferramentas. Clique no título de uma seção para abrir ou fechar.</p>
       </div>
 
       <!-- Multi-account selector -->
@@ -971,7 +971,7 @@
       </div>
 
       <!-- AI assistant config -->
-      <div class="block">
+      <div class="block" id="ai-block">
         <div class="block-head"><h2>Assistente de IA (respostas a compradores)</h2></div>
         <p class="muted small">A IA lê perguntas dos compradores e responde as simples automaticamente, ou sugere uma resposta para você aprovar. Funciona com IA gratuita (Cloudflare Workers AI ou IA local no seu PC) ou com serviços pagos por uso. A mesma IA pode escrever títulos e descrições na tela Criar Anúncio.</p>
 
@@ -1031,31 +1031,49 @@
             <input type="text" id="ai-model" list="ai-model-list" placeholder="@cf/meta/llama-3.1-8b-instruct" style="display:block;width:100%;margin-top:4px">
           </label>
           <datalist id="ai-model-list"></datalist>
+          <div id="ai-model-chips" class="agent-chips hidden"></div>
           <div class="muted small hidden" id="ai-model-hint" style="margin-top:4px"></div>
+          <div id="ai-model-pull" class="agent-pull hidden"></div>
         </div>
 
         <div id="ai-agent-box" class="hidden" style="margin-top:14px">
           <div class="agent-box">
             <div class="agent-head"><strong>IA no seu computador</strong> <span id="ai-agent-status" class="muted small"></span></div>
             <div id="ai-agent-computers" class="agent-computers"></div>
-            <ol class="agent-steps">
-              <li>Instale o <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> no Mac e abra o app uma vez.</li>
-              <li>Abra o Terminal do Mac, cole este comando e tecle Enter:
-                <div class="agent-cmd"><code id="ai-agent-cmd">carregando…</code><button class="btn dark sm" type="button" id="btn-agent-copy">Copiar</button></div>
-                <div class="muted small">Ele confere o que falta (Node.js, Ollama), baixa o modelo de IA e deixa o agente abrindo sozinho quando você entra no Mac. Na primeira vez leva alguns minutos.</div>
-              </li>
-              <li>Pronto: aparece aqui o nome do seu computador com 🟢. Clique em <strong>Salvar configuração de IA</strong> (mais abaixo) e depois em <strong>Testar IA</strong>.</li>
-            </ol>
-            <div class="muted small">O computador busca as perguntas no servidor — sem túnel, porta aberta ou IP fixo. Desligado (ou sem responder em 3 minutos), a pergunta vai para o seu Telegram e fica no painel.</div>
-            <details class="agent-more">
-              <summary>Código do agente e outras formas de instalar</summary>
+            <details class="agent-sec" id="agent-sec-mac">
+              <summary>🍎 Instalar no Mac</summary>
+              <ol class="agent-steps">
+                <li>Instale o <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> e abra uma vez.</li>
+                <li>No <strong>Terminal</strong>, cole e tecle Enter:
+                  <div class="agent-cmd"><code id="ai-agent-cmd">carregando…</code><button class="btn dark sm" type="button" id="btn-agent-copy">Copiar</button></div></li>
+                <li>Apareceu 🟢 acima? Clique em <strong>Salvar configuração de IA</strong> e em <strong>Testar IA</strong>.</li>
+              </ol>
+              <div class="muted small">Usa um modelo que o Mac já tem (ou pergunta qual baixar) e abre sozinho quando você entra no Mac.</div>
+            </details>
+            <details class="agent-sec" id="agent-sec-win">
+              <summary>🪟 Instalar no Windows</summary>
+              <ol class="agent-steps">
+                <li>Instale o <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> e o <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a> (versão LTS).</li>
+                <li>Abra o <strong>PowerShell</strong> (menu Iniciar → digite PowerShell), cole e tecle Enter:
+                  <div class="agent-cmd"><code id="ai-agent-cmd-win">carregando…</code><button class="btn dark sm" type="button" id="btn-agent-copy-win">Copiar</button></div></li>
+                <li>Apareceu 🟢 acima? Clique em <strong>Salvar configuração de IA</strong> e em <strong>Testar IA</strong>.</li>
+              </ol>
+              <div class="muted small">Usa um modelo que o computador já tem (ou pergunta qual baixar) e abre sozinho, sem janela, quando você entra no Windows.</div>
+            </details>
+            <details class="agent-sec" id="agent-sec-more">
+              <summary>Código do agente e desinstalar</summary>
               <div class="agent-key-row">Código do agente: <code id="ai-agent-key">—</code>
                 <button class="btn ghost sm" type="button" id="btn-agent-key-copy">Copiar</button>
                 <button class="btn ghost sm" type="button" id="btn-agent-key-new">Gerar outro código</button></div>
-              <div class="muted small">É o que o instalador pede. Ele só deixa o agente buscar as perguntas — não abre o resto do painel. Se você gerar outro, rode o comando de novo no computador.</div>
-              <div class="muted small" style="margin-top:6px">Windows ou à mão: baixe o <a id="ai-agent-file" target="_blank" rel="noopener" href="#">ml-sender-agent.js</a>, instale o Node.js e o Ollama e rode na mesma pasta:</div>
+              <div class="muted small">Ele só deixa o computador buscar as perguntas — não abre o painel. Se gerar outro, rode o comando de instalação de novo.</div>
+              <div class="muted small agent-sub">Desinstalar no Mac:</div>
+              <div class="agent-cmd"><code id="ai-agent-rm-mac">—</code><button class="btn ghost sm" type="button" id="btn-agent-rm-mac-copy">Copiar</button></div>
+              <div class="muted small agent-sub">Desinstalar no Windows (PowerShell):</div>
+              <div class="agent-cmd"><code id="ai-agent-rm-win">—</code><button class="btn ghost sm" type="button" id="btn-agent-rm-win-copy">Copiar</button></div>
+              <div class="muted small agent-sub">À mão (outro sistema): baixe o <a id="ai-agent-file" target="_blank" rel="noopener" href="#">ml-sender-agent.js</a> e rode na mesma pasta:</div>
               <div class="agent-cmd"><code id="ai-agent-manual">—</code><button class="btn ghost sm" type="button" id="btn-agent-manual-copy">Copiar</button></div>
             </details>
+            <div class="muted small agent-foot">O computador busca as perguntas no servidor: sem túnel nem porta aberta. Desligado (ou sem responder em 3 min), a pergunta vai para o Telegram.</div>
           </div>
         </div>
 
@@ -1303,6 +1321,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6370"></script>
+<script src="app.js?v=6380"></script>
 </body>
 </html>
