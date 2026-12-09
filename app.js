@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.36';
+  const PANEL_VERSION = '6.37';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -63,7 +63,7 @@
         if (!out) return;
         const n = ta.value.length;
         out.textContent = n ? `${n}/350${n > 350 ? ' — será dividida' : ''}` : '';
-        out.style.color = n > 350 ? 'var(--warning)' : '';
+        out.style.color = n > 350 ? 'var(--warning-text)' : '';
       };
       ta.addEventListener('input', upd); upd();
     });
@@ -135,6 +135,52 @@
     setTimeout(() => URL.revokeObjectURL(u), 60000);
   };
 
+  // ─── Back from Mercado Livre (v6.37) ─────────────────────────────
+  // "state" = one-time id + the server's address, so a private window (no
+  // panel login) can finish adding another account.
+  (function oauthReturn() {
+    const q = new URLSearchParams(location.search);
+    const code = q.get('code'), st = q.get('state') || '';
+    if (!code || !st.includes('.')) return;
+    history.replaceState({}, '', location.pathname);
+    let worker = '';
+    try { worker = atob(st.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')); } catch { /* invalid */ }
+    let mine = false;
+    try { mine = sessionStorage.getItem('mlas_oauth_add') === '1'; sessionStorage.removeItem('mlas_oauth_add'); } catch { /* private mode */ }
+    const wrap = el('div', { class: 'oauth-return' });
+    const card = el('div', { class: 'block oauth-card' });
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    const close = el('button', { class: 'btn ghost sm', type: 'button', onclick: () => wrap.remove() }, 'Fechar');
+    if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(worker)) {
+      card.append(el('h2', {}, 'Link de autorização inválido'), el('p', { class: 'muted small' }, 'Gere outro no painel: Configurações → Contas → Adicionar outra conta.'), close);
+      return;
+    }
+    const finish = async () => {
+      card.innerHTML = '';
+      card.append(el('h2', {}, 'Conectando a conta…'), el('p', { class: 'muted small' }, 'Só um instante.'));
+      try {
+        const res = await fetch(`${worker}/oauth/finish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, state: st }) });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        card.innerHTML = '';
+        card.append(el('h2', {}, d.active ? `✓ Autorização renovada${d.name ? `: ${d.name}` : ''}` : `✓ Conta ${d.name || d.seller_id} conectada`),
+          el('p', { class: 'muted small' }, d.active ? 'Tudo certo — o envio automático continua com esta conta.'
+            : 'Ela já aparece no painel, em Configurações → Contas. A conta ativa não mudou. Se esta for uma janela anônima, pode fechar.'),
+          d.active && d.offline_access === false ? el('p', { class: 'small aitpl-warn' }, '⚠ Falta a permissão "offline_access" no DevCenter — sem ela a autorização não se renova sozinha.') : '',
+          close);
+        if (state.secret) { loadAccounts(); loadHealth?.(); }
+      } catch (e) {
+        card.innerHTML = '';
+        card.append(el('h2', {}, 'Não deu certo'), el('p', { class: 'small' }, e.message), close);
+      }
+    };
+    if (mine) { finish(); return; }
+    card.append(el('h2', {}, 'Conectar esta conta do Mercado Livre?'),
+      el('p', { class: 'small' }, `Ela vai ser adicionada ao ML Auto Sender do servidor ${worker.replace(/^https:\/\//, '')}. Confirme só se foi você que pediu, no seu painel.`),
+      el('div', { class: 'acc-acts' }, el('button', { class: 'btn green', type: 'button', onclick: finish }, 'Conectar'), close));
+  })();
+
   // ─── Login flow ─────────────────────────────────────────────────
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem('mlas_auth') || 'null'); } catch { /* dado corrompido: pede login */ }
@@ -195,10 +241,7 @@
     safe('startPolling', startPolling);
     safe('accent', () => {
       const savedAccent = localStorage.getItem('mlas_accent');
-      if (savedAccent) {
-        document.documentElement.style.setProperty('--accent', savedAccent);
-        document.documentElement.style.setProperty('--grad-green', `linear-gradient(135deg, ${savedAccent} 0%, ${savedAccent}cc 100%)`);
-      }
+      if (savedAccent) applyAccent(savedAccent);
     });
     safe('handleOAuthCallback', handleOAuthCallback);
   }
@@ -831,7 +874,7 @@
     const allSame = initial.some(v => v !== '') || ids.length === 1;
     const headerNote = ids.length === 1
       ? `Editando mensagens de <strong>1 produto</strong>`
-      : `Editando mensagens de <strong>${ids.length} produtos</strong> ao mesmo tempo. ${allSame ? 'Mensagens atuais carregadas (são iguais entre os selecionados).' : '<span style="color:var(--warning)">Os produtos têm mensagens diferentes — preencher abaixo sobrescreve em todos.</span>'}`;
+      : `Editando mensagens de <strong>${ids.length} produtos</strong> ao mesmo tempo. ${allSame ? 'Mensagens atuais carregadas (são iguais entre os selecionados).' : '<span style="color: var(--warning-text)">Os produtos têm mensagens diferentes — preencher abaixo sobrescreve em todos.</span>'}`;
 
     $('modal-title').textContent = ids.length === 1 ? 'Editar Mensagens' : `Editar Mensagens em Massa (${ids.length})`;
     $('modal-body').innerHTML = `
@@ -847,6 +890,7 @@
       </div>
     `;
     wireCharCounters('#modal textarea[data-bulk-idx]', 'data-bulk-idx');
+    aiTplForModal('data-bulk-idx');
     $('modal-actions').innerHTML = '';
     const cancel = el('button', { class: 'btn ghost', onclick: () => $('modal').classList.add('hidden') }, 'Cancelar');
     const saveTpl = el('button', { class: 'btn dark', onclick: () => saveCurrentAsTemplate() }, '📑 Salvar como Template');
@@ -971,6 +1015,7 @@
       </div>
     `;
     wireCharCounters('#modal textarea[data-tpl-idx]', 'data-tpl-idx');
+    aiTplForModal('data-tpl-idx');
     $('modal-actions').innerHTML = '';
     const cancel = el('button', { class: 'btn ghost', onclick: () => $('modal').classList.add('hidden') }, 'Cancelar');
     const save = el('button', { class: 'btn green', onclick: async () => {
@@ -1379,9 +1424,9 @@
     cont.innerHTML = `
       <div class="info-grid">
         <div><span class="muted">Status:</span> <strong>${esc(label)}</strong></div>
-        <div><span class="muted">Enviadas:</span> <strong style="color:var(--accent)">${job.sent}</strong> / ${job.total}</div>
-        <div><span class="muted">Falhas:</span> <strong style="color:var(--danger)">${job.failed}</strong></div>
-        <div><span class="muted">Chat fechado:</span> <strong style="color:var(--warning)">${job.skipped}</strong></div>
+        <div><span class="muted">Enviadas:</span> <strong style="color: var(--accent-text)">${job.sent}</strong> / ${job.total}</div>
+        <div><span class="muted">Falhas:</span> <strong style="color: var(--danger-text)">${job.failed}</strong></div>
+        <div><span class="muted">Chat fechado:</span> <strong style="color: var(--warning-text)">${job.skipped}</strong></div>
         <div><span class="muted">Progresso:</span> ${progress}%${job.status === 'in_progress' && left ? ` · faltam ~${Math.ceil(left * ((job.delay_min || 60) + (job.delay_max || 60)) / 120)} min` : ''}</div>
       </div>
       <div style="margin-top:10px;background:var(--surface-2);border-radius:8px;height:8px;overflow:hidden">
@@ -1416,6 +1461,10 @@
       const cc = $('bc-charcount'), txt = $('bc-text');
       if (cc && txt) cc.textContent = `${txt.value.length} / 350`;
     });
+    // ✨ optimize the broadcast message with the AI (v6.37)
+    const bct = $('bc-text');
+    if (bct && !document.querySelector('#bc-compose-block .aitpl')) bct.closest('label')?.after(aiTplBox({ kind: 'broadcast', vars: BC_VARS, compact: true,
+      get: () => [bct.value], set: a => { bct.value = a[0]; bct.dispatchEvent(new Event('input', { bubbles: true })); } }));
     bind('btn-bc-send', 'click', bcSendBroadcast);
     bind('btn-bc-refresh', 'click', pollBcStatus);
   }
@@ -1857,13 +1906,13 @@
           <div class="block-head"><h2>Clonagem ${job.kind === 'link' ? 'por link' : 'entre contas'} → ${esc(job.target_name || '')}</h2></div>
           <div class="info-grid">
             <div><span class="muted">Status:</span> <strong>${esc(label)}</strong></div>
-            <div><span class="muted">Clonados:</span> <strong style="color:var(--accent)">${job.done}</strong>/${job.total}</div>
-            <div><span class="muted">Falhas:</span> <strong style="color:var(--danger)">${job.failed}</strong></div>
+            <div><span class="muted">Clonados:</span> <strong style="color: var(--accent-text)">${job.done}</strong>/${job.total}</div>
+            <div><span class="muted">Falhas:</span> <strong style="color: var(--danger-text)">${job.failed}</strong></div>
           </div>
           <div style="margin-top:8px;background:var(--surface-2);border-radius:8px;height:8px;overflow:hidden">
             <div style="height:100%;width:${pct}%;background:var(--accent);transition:width .3s"></div>
           </div>`;
-        if (job.note) cont.appendChild(el('div', { class: 'muted small', style: 'margin-top:8px;color:var(--warning)' }, job.note));
+        if (job.note) cont.appendChild(el('div', { class: 'muted small', style: 'margin-top:8px;color: var(--warning-text)' }, job.note));
         if (job.status === 'in_progress') cont.appendChild(el('button', { class: 'btn ghost sm', style: 'margin-top:8px', onclick: async () => {
           if (!await confirm('Cancelar clonagem', 'Os anúncios que ainda não foram criados não serão clonados.', 'Cancelar clonagem', true)) return;
           try { await api('/api/listings/clone/cancel', { method: 'POST', body: { id: job.id } }); toast('Cancelamento pedido', 'ok'); } catch (e) { toast(e.message, 'err'); }
@@ -1885,29 +1934,120 @@
   }
 
   async function loadAccounts() {
-    try {
-      const accounts = await api('/api/accounts');
-      const cont = $('accounts-list');
-      cont.innerHTML = '';
-      if (!accounts.length) {
-        cont.innerHTML = '<div class="muted small">Nenhuma conta salva ainda. Clique em "Salvar conta atual" para guardar as credenciais ativas.</div>';
-        return;
-      }
-      accounts.forEach(a => {
-        const row = el('div', { class: 'msg-prod-row', style: 'grid-template-columns: 1fr auto auto' });
-        const info = el('div', { class: 'msg-prod-info' });
-        info.appendChild(el('div', { class: 'msg-prod-title' }, `${a.name} ${a.active ? '✓' : ''}`));
-        info.appendChild(el('div', { class: 'msg-prod-meta' }, el('span', {}, `Seller ID: ${a.seller_id}`)));
-        const switchBtn = el('button', { class: 'btn green sm', onclick: () => switchAccount(a.id) }, a.active ? 'Ativa' : 'Trocar');
-        if (a.active) switchBtn.disabled = true;
-        const delBtn = el('button', { class: 'btn red-dim sm', onclick: () => deleteAccount(a.id, a.name) }, '✕');
-        row.append(info, switchBtn, delBtn);
-        cont.appendChild(row);
-      });
-    } catch (e) { /* silent */ }
+    const cont = $('accounts-list');
+    if (!cont) return null;
+    let d;
+    try { d = await api('/api/accounts?full=1'); } catch (e) { return null; }
+    // a server before v6.37 answers with the list only
+    const list = Array.isArray(d) ? d : (d.accounts || []), cur = Array.isArray(d) ? null : (d.current || null);
+    state.accounts = list; state.accountsCur = cur;
+    cont.innerHTML = '';
+    if (cur?.seller_id && !cur.saved) cont.appendChild(el('div', { class: 'acc-note small' },
+      `A conta conectada agora (ID ${cur.seller_id}) ainda não está na lista. `, el('button', { class: 'btn dark sm', type: 'button', onclick: saveCurrentAccount }, 'Salvar com um nome')));
+    if (!list.length && !cur?.seller_id) {
+      cont.appendChild(el('div', { class: 'muted small' }, 'Nenhuma conta conectada ainda. Clique em "Adicionar outra conta".'));
+      return list;
+    }
+    [...list].sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0)).forEach(a => {
+      const row = el('div', { class: `acc-row${a.active ? ' active' : ''}` });
+      row.appendChild(el('div', { class: 'acc-info' },
+        el('div', { class: 'acc-name' }, el('span', {}, a.name), a.active ? el('span', { class: 'acc-badge' }, '✓ ativa') : ''),
+        el('div', { class: 'muted small' }, `Seller ID ${a.seller_id}`)));
+      const acts = el('div', { class: 'acc-acts' });
+      if (!a.active) acts.appendChild(el('button', { class: 'btn blue sm', type: 'button', onclick: () => switchAccount(a.id, a.name) }, 'Usar esta conta'));
+      acts.appendChild(el('button', { class: 'btn ghost sm', type: 'button', onclick: () => renameAccount(a) }, 'Renomear'));
+      if (!a.active) acts.appendChild(el('button', { class: 'btn red-dim sm', type: 'button', title: 'Tirar da lista (não mexe no Mercado Livre)', onclick: () => deleteAccount(a.id, a.name) }, '✕'));
+      row.appendChild(acts);
+      cont.appendChild(row);
+    });
+    return list;
+  }
+  async function saveCurrentAccount() {
+    const name = prompt('Nome para esta conta (ex.: Loja principal):');
+    if (!name) return;
+    try { await api('/api/accounts/save_current', { method: 'POST', body: { name } }); toast('Conta salva', 'ok'); loadAccounts(); }
+    catch (e) { toast('Erro: ' + e.message, 'err', 6000); }
+  }
+  async function renameAccount(a) {
+    const name = prompt('Novo nome para a conta:', a.name || '');
+    if (!name || name === a.name) return;
+    try { await api('/api/accounts/rename', { method: 'POST', body: { id: a.id, name } }); loadAccounts(); }
+    catch (e) { toast(e.message, 'err'); }
+  }
+  // "+ Adicionar outra conta": a one-time link (15 min) to open in a private
+  // window, where you log in with the other Mercado Livre account. The new
+  // account shows up here by itself; the active one doesn't change.
+  async function addAccountStart(app = null) {
+    const box = $('accounts-add'); if (!box) return;
+    box.classList.remove('hidden');
+    box.innerHTML = '<div class="muted small">Preparando o link…</div>';
+    let r;
+    let ru = ''; try { ru = localStorage.getItem('mlas_oauth_ru') || ''; } catch { /* ignore */ }
+    try { r = await api('/api/oauth/start', { method: 'POST', body: app || { redirect_default: ru || defaultRedirectUri() } }); }
+    catch (e) {
+      if (e.data?.error === 'need_app') { addAccountAppForm(e.data.message || ''); return; }
+      box.innerHTML = ''; box.appendChild(el('div', { class: 'aitpl-err' }, e.message)); return;
+    }
+    const before = new Set((state.accounts || []).map(a => String(a.seller_id)));
+    if (state.accountsCur?.seller_id) before.add(String(state.accountsCur.seller_id));
+    box.innerHTML = '';
+    const link = el('input', { type: 'text', readonly: 'readonly', value: r.url, class: 'acc-link', onclick: e => e.target.select() });
+    const copy = el('button', { class: 'btn dark sm', type: 'button', onclick: () => navigator.clipboard?.writeText(r.url).then(() => toast('Link copiado — cole numa janela anônima', 'ok'), () => { link.select(); toast('Selecione e copie o link', 'warn'); }) }, 'Copiar link');
+    const here = el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { try { sessionStorage.setItem('mlas_oauth_add', '1'); } catch {} location.href = r.url; } }, 'Abrir aqui mesmo');
+    const wait = el('div', { class: 'muted small acc-wait' }, 'Esperando a outra conta… (esta lista atualiza sozinha)');
+    box.append(
+      el('div', { class: 'acc-add-title' }, 'Conectar outra conta do Mercado Livre'),
+      el('ol', { class: 'acc-steps' },
+        el('li', {}, 'Copie o link e abra numa ', el('strong', {}, 'janela anônima'), ' (Chrome ou Safari: Cmd+Shift+N; no Windows: Ctrl+Shift+N).'),
+        el('li', {}, 'Entre com a ', el('strong', {}, 'outra'), ' conta do Mercado Livre e clique em "Permitir".'),
+        el('li', {}, 'Pronto: ela aparece nesta lista. A conta ativa não muda — use "Usar esta conta" quando quiser trocar.')),
+      el('div', { class: 'acc-link-row' }, link, copy),
+      el('div', { class: 'muted small' }, 'Já está logado na outra conta neste navegador? ', here),
+      wait,
+      r.redirect_uri ? el('div', { class: 'muted small acc-ru' }, 'Volta para ', el('code', {}, r.redirect_uri), '. Se o Mercado Livre disser que a "redirect_uri" não confere, ',
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { clearInterval(state.accAddTimer); addAccountAppForm('Deixe a Redirect URI igual à cadastrada no DevCenter do Mercado Livre (letra por letra, inclusive a barra no final, se tiver).', r.redirect_uri, app); } }, 'corrija aqui')) : '',
+      el('div', { class: 'muted small' }, 'O link vale 15 minutos e serve uma vez só. ', el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { clearInterval(state.accAddTimer); box.classList.add('hidden'); box.innerHTML = ''; } }, 'Cancelar')));
+    clearInterval(state.accAddTimer);
+    const t0 = Date.now();
+    state.accAddTimer = setInterval(async () => {
+      if (Date.now() - t0 > 15 * 60000 || box.classList.contains('hidden')) { clearInterval(state.accAddTimer); return; }
+      const list = await loadAccounts();
+      const fresh = (list || []).find(a => !before.has(String(a.seller_id)));
+      if (!fresh) return;
+      clearInterval(state.accAddTimer);
+      box.innerHTML = '';
+      box.append(el('div', { class: 'acc-ok' }, `✓ Conta ${fresh.name} conectada.`),
+        el('div', { class: 'acc-acts' }, el('button', { class: 'btn blue sm', type: 'button', onclick: () => { box.classList.add('hidden'); switchAccount(fresh.id, fresh.name); } }, 'Usar agora'),
+          el('button', { class: 'btn ghost sm', type: 'button', onclick: () => box.classList.add('hidden') }, 'Depois')));
+      toast(`Conta ${fresh.name} adicionada`, 'ok', 6000);
+    }, 4000);
+  }
+  // first time only: the app of the DevCenter (the same app works for every account)
+  // fixRu: only the Redirect URI is wrong — the app typed before (prev) or the
+  // saved one (its fields may stay empty) is kept
+  function addAccountAppForm(msg, fixRu = '', prev = null) {
+    const box = $('accounts-add'); box.innerHTML = '';
+    const keep = fixRu && !prev?.client_id ? 'salvo — deixe em branco' : '';
+    const cid = el('input', { placeholder: keep || 'Client ID (só números)', value: prev?.client_id || (fixRu ? '' : $('oauth-cid')?.value || '') });
+    const cs = el('input', { type: 'password', placeholder: keep || 'Client Secret', value: prev?.client_secret || '' });
+    const ru = el('input', { placeholder: 'Redirect URI', value: fixRu || ($('oauth-ru')?.value || '').trim() || defaultRedirectUri() });
+    const go = () => {
+      const app = { redirect_uri: ru.value.trim() };
+      if (cid.value.trim()) app.client_id = cid.value.trim();
+      if (cs.value.trim()) app.client_secret = cs.value.trim();
+      if (!/^https:\/\//.test(app.redirect_uri)) { toast('A Redirect URI precisa começar com https://', 'warn'); return; }
+      try { localStorage.setItem('mlas_oauth_ru', app.redirect_uri); } catch { /* ignore */ }
+      addAccountStart(app);
+    };
+    box.append(el('div', { class: 'acc-add-title' }, fixRu ? 'Endereço de retorno (Redirect URI)' : 'Falta o aplicativo do Mercado Livre'),
+      el('div', { class: 'muted small' }, msg || 'Informe o Client ID e o Client Secret do seu aplicativo no DevCenter do Mercado Livre (é uma vez só).'),
+      el('div', { class: 'form-grid acc-app' }, el('label', {}, 'Client ID', cid), el('label', {}, 'Client Secret', cs), el('label', {}, 'Redirect URI (igual à do DevCenter)', ru)),
+      el('div', { class: 'acc-acts' }, el('button', { class: 'btn blue sm', type: 'button', onclick: go }, 'Continuar'),
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => box.classList.add('hidden') }, 'Cancelar')));
   }
 
-  async function switchAccount(id) {
+  async function switchAccount(id, name) {
+    if (!await confirm('Trocar de conta', `Usar ${name ? `"${name}"` : 'esta conta'} agora? O painel e o envio automático passam a usar esta conta (os dados de cada conta ficam guardados).`, 'Usar esta conta')) return;
     try {
       const r = await api('/api/accounts/switch', { method: 'POST', body: { id }});
       toast(`Conta ativa: ${r.name}`, 'ok');
@@ -1929,7 +2069,7 @@
     try {
       const h = await api('/api/health');
       const cont = $('health-info');
-      const fmt = (b) => b ? '<span style="color:var(--accent)">✓</span>' : '<span style="color:var(--danger)">✗</span>';
+      const fmt = (b) => b ? '<span style="color: var(--accent-text)">✓</span>' : '<span style="color: var(--danger-text)">✗</span>';
       // Rate limit status
       let rateLimitRow = '';
       if (h.rate_until) {
@@ -1938,7 +2078,7 @@
         if (minsLeft > 0) {
           rateLimitRow = `
             <div style="grid-column:1/-1;background:rgba(255,159,10,.12);padding:10px;border-radius:8px;margin:8px 0">
-              <div><span class="muted">⏸ Rate limit ativo:</span> <strong style="color:var(--warning)">${minsLeft} min restantes</strong> (até ${rUntil.toLocaleTimeString('pt-BR')})</div>
+              <div><span class="muted">⏸ Rate limit ativo:</span> <strong style="color: var(--warning-text)">${minsLeft} min restantes</strong> (até ${rUntil.toLocaleTimeString('pt-BR')})</div>
               <button class="btn dark sm" id="btn-clear-ratelimit" style="margin-top:6px">▶ Limpar rate limit</button>
               <div class="muted small" style="margin-top:4px">⚠ Use só se necessário. Limpar manualmente e voltar a enviar pode disparar novo bloqueio pelo ML.</div>
             </div>`;
@@ -2002,7 +2142,7 @@
       const stEl = $('vacation-status');
       if (h.vacation_active && h.vacation_until) {
         const d = new Date(parseInt(h.vacation_until));
-        stEl.innerHTML = `<span style="color:var(--warning)"><strong>⏸ Em férias até ${esc(d.toLocaleString('pt-BR'))}</strong></span>`;
+        stEl.innerHTML = `<span style="color: var(--warning-text)"><strong>⏸ Em férias até ${esc(d.toLocaleString('pt-BR'))}</strong></span>`;
         // datetime-local wants LOCAL time (toISOString() is UTC and showed 3 h off)
         const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
         $('vac-until').value = local;
@@ -2017,12 +2157,26 @@
     $('notify-push').checked = state.pushEnabled && Notification.permission === 'granted';
   }
 
+  // the accent color in 3 readable versions (v6.37): under white text (buttons,
+  // your chat bubbles), and as text on the dark and on the light surfaces
+  const hexRgb = h => { h = String(h || '').replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) || 0); };
+  const relLum = rgb => rgb.reduce((s, v, i) => { v /= 255; v = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); return s + v * [0.2126, 0.7152, 0.0722][i]; }, 0);
+  const contrastOf = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  function shadeFor(hex, against, dir, min = 4.6) {
+    let c = hexRgb(hex); const bg = hexRgb(against);
+    for (let i = 0; i < 60 && contrastOf(c, bg) < min; i++) c = c.map(v => dir === 'darken' ? v * 0.95 : v + (255 - v) * 0.08);
+    return '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  }
   function applyAccent(color) {
-    document.documentElement.style.setProperty('--accent', color);
-    // Also recompute gradient to match
-    document.documentElement.style.setProperty('--grad-green', `linear-gradient(135deg, ${color} 0%, ${color}cc 100%)`);
+    const st = document.documentElement.style;
+    st.setProperty('--accent', color);
+    const strong = shadeFor(color, '#ffffff', 'darken');
+    st.setProperty('--accent-strong', strong);
+    st.setProperty('--grad-green', `linear-gradient(135deg, ${strong} 0%, ${shadeFor(strong, '#ffffff', 'darken', 5.2)} 100%)`);
+    st.setProperty('--accent-text-dark', shadeFor(color, '#3a3a3c', 'lighten'));
+    st.setProperty('--accent-text-light', shadeFor(color, '#ebebed', 'darken'));
     // Glow for status dot
-    document.documentElement.style.setProperty('--accent-glow', color);
+    st.setProperty('--accent-glow', color);
   }
 
   function renderAccentPicker() {
@@ -2061,18 +2215,7 @@
       el.addEventListener(ev, fn);
     };
 
-    on('btn-save-account', 'click', async () => {
-      const name = prompt('Nome para essa conta (ex: Loja Principal, Loja2):');
-      if (!name) return;
-      try {
-        await api('/api/accounts/save_current', { method: 'POST', body: { name }});
-        toast('Conta salva', 'ok');
-        loadAccounts();
-      } catch (e) {
-        console.error('Save account error:', e);
-        toast('Erro: ' + e.message, 'err', 6000);
-      }
-    });
+    on('btn-add-account', 'click', () => addAccountStart());
 
     on('btn-health-refresh', 'click', () => loadHealth());
 
@@ -2179,7 +2322,14 @@
       if (!/^\d+$/.test(cid)) { toast('O Client ID tem só números', 'warn'); return; }
       if (!/^https:\/\//.test(ru)) { toast('A Redirect URI precisa começar com https://', 'warn'); return; }
       localStorage.setItem('mlas_oauth_ru', ru);
-      // the secret stays only in this tab (sessionStorage) until the code comes back
+      // v6.37: the server keeps the app for 15 minutes under a one-time "state"
+      try {
+        const r = await api('/api/oauth/start', { method: 'POST', body: { client_id: cid, client_secret: cs, redirect_uri: ru } });
+        try { sessionStorage.setItem('mlas_oauth_add', '1'); } catch {}
+        window.location.href = r.url;
+        return;
+      } catch (e) { if (!/404|not found/i.test(e.message)) { toast(e.message, 'err', 8000); return; } }
+      // a server before v6.37: the secret stays only in this tab until the code comes back
       sessionStorage.setItem('mlas_oauth_pending', JSON.stringify({ cid, cs, ru }));
       const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${encodeURIComponent(cid)}&redirect_uri=${encodeURIComponent(ru)}&scope=offline_access+read+write`;
       window.location.href = authUrl;
@@ -2265,7 +2415,21 @@
       if (!pr) return;
       if ($('ai-model')) $('ai-model').value = pr.model || '';
       if ($('ai-baseurl') && pr.base) $('ai-baseurl').value = pr.base;
+      if (prov === 'local_agent') loadAgentStatus(); // does the computer have this model?
     });
+    const copy = (text, what) => {
+      if (!text || /^—|carregando|Não consegui/.test(text)) return;
+      navigator.clipboard?.writeText(text).then(() => toast(`${what} copiado`, 'ok'), () => toast('Não consegui copiar — selecione e copie à mão', 'warn'));
+    };
+    on('btn-agent-copy', 'click', () => copy($('ai-agent-cmd')?.textContent, 'Comando'));
+    on('btn-agent-key-copy', 'click', () => copy($('ai-agent-key')?.textContent, 'Código'));
+    on('btn-agent-manual-copy', 'click', () => copy($('ai-agent-manual')?.textContent, 'Comando'));
+    on('btn-agent-key-new', 'click', async () => {
+      if (!await confirm('Gerar outro código', 'O código atual para de funcionar: o computador com o agente fica desconectado até você rodar o comando novo nele.', 'Gerar outro', true)) return;
+      await loadAgentSetup(true);
+      toast('Novo código gerado — rode o comando de novo no computador', 'ok', 6000);
+    });
+    on('ai-model', 'change', () => { if ($('ai-provider')?.value === 'local_agent') loadAgentStatus(); });
     on('btn-ai-addfaq', 'click', () => {
       state.aiFaq.push({ q: '', a: '' });
       renderAIFaq();
@@ -2357,9 +2521,9 @@
         const convCell = el('td');
         if (p.visits > 0) {
           let color = 'var(--muted)';
-          if (p.conversion_rate >= avgRate * 1.3) color = 'var(--accent)';
-          else if (p.conversion_rate <= avgRate * 0.5) color = 'var(--danger)';
-          else if (p.conversion_rate >= avgRate) color = 'var(--accent-2)';
+          if (p.conversion_rate >= avgRate * 1.3) color = 'var(--accent-text)';
+          else if (p.conversion_rate <= avgRate * 0.5) color = 'var(--danger-text)';
+          else if (p.conversion_rate >= avgRate) color = 'var(--accent-2-text)';
           convCell.innerHTML = `<strong style="color:${color}">${p.conversion_rate.toFixed(2)}%</strong>`;
         } else {
           convCell.innerHTML = '<span class="muted">—</span>';
@@ -2386,7 +2550,7 @@
         tbody.appendChild(tr);
       });
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="6" class="muted small" style="padding:20px;text-align:center;color:var(--danger)">Erro: ${esc(e.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="muted small" style="padding:20px;text-align:center;color: var(--danger-text)">Erro: ${esc(e.message)}</td></tr>`;
     }
   }
 
@@ -2438,7 +2602,7 @@
         tbody.appendChild(tr);
       });
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="6" class="muted small" style="padding:20px;text-align:center;color:var(--danger)">Erro: ${esc(e.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="muted small" style="padding:20px;text-align:center;color: var(--danger-text)">Erro: ${esc(e.message)}</td></tr>`;
     }
   }
 
@@ -2469,7 +2633,7 @@
         state.logTimer = setTimeout(loadFullLogs, 15000);
       }
     } catch (e) {
-      box.innerHTML = `<div class="muted small" style="color:var(--danger)">Erro: ${esc(e.message)}</div>`;
+      box.innerHTML = `<div class="muted small" style="color: var(--danger-text)">Erro: ${esc(e.message)}</div>`;
     }
   }
 
@@ -2703,6 +2867,10 @@
     if (box && !box.childElementCount) {
       box.appendChild(el('span', { class: 'muted small' }, 'Variáveis: '));
       RC_VARS.forEach(([k, d]) => box.appendChild(el('button', { class: 'rc-var', type: 'button', title: d, onclick: () => rcInsert(`{${k}}`) }, `{${k}}`)));
+      // ✨ optimize the receipt text and the message that goes with it
+      const one = id => ({ get: () => [$(id)?.value || ''], set: a => { const t = $(id); if (t) { t.value = a[0]; t.dispatchEvent(new Event('input', { bubbles: true })); } } });
+      box.after(aiTplBox({ kind: 'receipt', vars: RC_VARS, ...one('rc-body') }));
+      $('rc-message')?.closest('label')?.after(aiTplBox({ kind: 'receipt_msg', vars: RC_VARS, compact: true, ...one('rc-message') }));
     }
   }
   function rcRenderSig(src) {
@@ -3992,7 +4160,7 @@
       applyKeysModeUI();
       const st = $('keys-stats');
       if (st) st.innerHTML = `
-        <div><span class="muted">Disponíveis:</span> <strong style="color:var(--accent)">${d.stats.available}</strong></div>
+        <div><span class="muted">Disponíveis:</span> <strong style="color: var(--accent-text)">${d.stats.available}</strong></div>
         <div><span class="muted">Em uso:</span> <strong>${d.stats.active}</strong></div>
         <div><span class="muted">Já usadas:</span> <strong>${d.stats.used}</strong></div>
         <div><span class="muted">Total:</span> <strong>${d.stats.total}</strong></div>`;
@@ -4060,10 +4228,49 @@
       const st = await api('/api/ai/agent/status');
       const mins = st.last_seen ? Math.max(0, Math.round((Date.now() - st.last_seen) / 60000)) : null;
       box.textContent = st.online
-        ? `🟢 online (sinal há ${mins} min — o agente avisa a cada 20 min) · ${st.pending} na fila · ${st.done_24h} respondidas em 24h`
+        ? `🟢 conectado (sinal há ${mins} min — o agente avisa a cada 20 min) · ${st.pending} na fila · ${st.done_24h} respondidas em 24h`
         : (st.last_seen ? `🔴 sem sinal desde ${new Date(st.last_seen).toLocaleString('pt-BR')} · ${st.pending} na fila`
-                        : '🔴 nunca conectou');
+                        : '🔴 nenhum computador conectou ainda');
+      // which computers have the agent, and the models each one has
+      const list = $('ai-agent-computers');
+      if (list) {
+        list.innerHTML = '';
+        const recent = (st.computers || []).filter(c => Date.now() - c.seen < 7 * 86400000);
+        recent.forEach(c => {
+          const ago = Math.max(0, Math.round((Date.now() - c.seen) / 60000));
+          const on = Date.now() - c.seen < 75 * 60000 && st.online;
+          list.appendChild(el('div', { class: `agent-pc ${on ? 'on' : ''}` }, el('span', {}, on ? '🟢' : '⚪'), el('strong', {}, c.host),
+            el('span', { class: 'muted small' }, ` · ${c.platform === 'darwin' ? 'Mac' : c.platform === 'win32' ? 'Windows' : c.platform || 'computador'}${c.version ? ` · agente v${c.version}` : ''}`
+              + `${c.default_model ? ` · modelo ${c.default_model}` : ''} · ${ago < 60 ? `visto há ${ago} min` : `visto ${new Date(c.seen).toLocaleString('pt-BR')}`}`)));
+        });
+        if ((st.active_computers || 0) > 1) list.appendChild(el('div', { class: 'agent-warn' },
+          `⚠ ${st.active_computers} computadores com o agente ligado. Eles dividem as perguntas e você não sabe qual respondeu — deixe só um (no outro: feche o agente ou rode o comando com "remover" no lugar do código).`));
+        // the models of the computers, to pick in "Modelo"
+        const dl = $('ai-model-list');
+        if (dl && ($('ai-provider')?.value === 'local_agent')) {
+          dl.innerHTML = '';
+          [...new Set(recent.flatMap(c => c.models || []))].forEach(m => dl.appendChild(el('option', { value: m })));
+          const want = ($('ai-model')?.value || '').trim(), have = recent.flatMap(c => c.models || []);
+          const mh = $('ai-model-hint');
+          if (mh) mh.textContent = want && have.length && !have.includes(want) && !have.includes(`${want}:latest`)
+            ? `⚠ O computador não tem o modelo "${want}". Ele vai usar o dele (${recent[0]?.default_model || 'padrão'}). Para usar este: no Terminal, ollama pull ${want}`
+            : AGENT_MODEL_HINT;
+        }
+      }
     } catch { box.textContent = ''; }
+  }
+  // the code of the agent and the command to paste in the Mac's Terminal
+  async function loadAgentSetup(rotate = false) {
+    const cmd = $('ai-agent-cmd'); if (!cmd) return;
+    try {
+      let k = rotate ? null : await api('/api/ai/agent/key');
+      if (!k?.key) k = await api('/api/ai/agent/key', { method: 'POST', body: { rotate } });
+      state.agentKey = k;
+      cmd.textContent = `curl -fsSL "${k.install_url}" | bash -s -- ${k.key}`;
+      if ($('ai-agent-key')) $('ai-agent-key').textContent = k.key;
+      if ($('ai-agent-manual')) $('ai-agent-manual').textContent = `MLAS_WORKER=${k.server} MLAS_SECRET=${k.key} node ml-sender-agent.js`;
+      if ($('ai-agent-file')) $('ai-agent-file').href = k.agent_url;
+    } catch (e) { cmd.textContent = `Não consegui gerar o código: ${e.message}`; }
   }
 
   // ════════════ INBOX / CONVERSAS ════════════
@@ -4098,7 +4305,7 @@
         listEl.appendChild(row);
       });
     } catch (e) {
-      listEl.innerHTML = `<div class="muted small" style="padding:16px;color:var(--danger)">Erro: ${esc(e.message)}</div>`;
+      listEl.innerHTML = `<div class="muted small" style="padding:16px;color: var(--danger-text)">Erro: ${esc(e.message)}</div>`;
     }
   }
 
@@ -4211,7 +4418,7 @@
       threadEl.appendChild(composer);
       msgsEl.scrollTop = msgsEl.scrollHeight;
     } catch (e) {
-      threadEl.innerHTML = `<div class="inbox-empty muted" style="color:var(--danger)">Erro: ${esc(e.message)}</div>`;
+      threadEl.innerHTML = `<div class="inbox-empty muted" style="color: var(--danger-text)">Erro: ${esc(e.message)}</div>`;
     }
   }
 
@@ -4267,6 +4474,105 @@
     });
   }
 
+  // ════════════ OTIMIZAR MODELOS COM IA (v6.37) ════════════
+  // You paste the message you already use; the AI finds what is the buyer's
+  // name, yours, the product, the order… puts the variables in, says what the
+  // message is for and improves it — the way you ask. Nothing changes until you
+  // click "Usar".
+  const MSG_VARS = [['nome', 'apelido do comprador no Mercado Livre'], ['primeiro_nome', 'primeiro nome do comprador'],
+    ['key', 'chave ou licença do produto (só produto digital)'], ['pedido', 'número do pedido'], ['produto', 'título do anúncio']];
+  const BC_VARS = [['nome', 'apelido do comprador'], ['pedido', 'número do pedido']];
+  const TPL_HINTS = ['Mais curta', 'Mais formal', 'Mais simpática', 'Sem emojis', 'Com emojis', 'Mantenha o meu jeito de escrever'];
+  // text with {variables} highlighted (known ones blue, unknown ones red) — built
+  // with DOM nodes, never as HTML
+  function tplRich(text, vars) {
+    const ok = new Set(vars.map(([n]) => n.toLowerCase()));
+    const box = el('div', { class: 'aitpl-text' });
+    String(text || '').split(/(\{[^{}\s]{1,40}\})/).forEach(part => {
+      const m = part.match(/^\{(.+)\}$/);
+      box.appendChild(m ? el('span', { class: `aitpl-var ${ok.has(m[1].toLowerCase()) ? '' : 'bad'}`, title: ok.has(m[1].toLowerCase()) ? (vars.find(v => v[0].toLowerCase() === m[1].toLowerCase())?.[1] || '') : 'variável que não existe' }, part)
+        : document.createTextNode(part));
+    });
+    return box;
+  }
+  // kind: msgs | broadcast | receipt | receipt_msg; get() → [texts]; set([texts]) puts them back
+  function aiTplBox({ kind, get, set, vars, labels = [], compact = false }) {
+    const wrap = el('div', { class: `aitpl${compact ? ' compact' : ''}` });
+    const toggle = el('button', { class: 'btn ghost sm aitpl-toggle', type: 'button', 'aria-expanded': 'false' }, '✨ Otimizar com IA');
+    const panel = el('div', { class: 'aitpl-panel hidden' });
+    toggle.onclick = () => { const open = panel.classList.toggle('hidden') === false; toggle.setAttribute('aria-expanded', String(open)); if (open) instr.focus(); };
+    const intro = el('div', { class: 'muted small' }, 'Cole no campo a mensagem que você já usa (ou deixe o texto atual). A IA acha o que é nome do comprador, do vendedor, produto, pedido… troca pelas variáveis, diz para que serve a mensagem e melhora o texto. Nada muda até você clicar em "Usar".');
+    const instr = el('input', { type: 'text', class: 'aitpl-instr', maxlength: '600', placeholder: 'Como você quer que fique? (opcional) — ex.: mais curta, cite que o envio é em até 24 h' });
+    const chips = el('div', { class: 'aitpl-chips' });
+    TPL_HINTS.forEach(h => chips.appendChild(el('button', { class: 'aitpl-chip', type: 'button', onclick: () => { instr.value = instr.value.trim() ? `${instr.value.trim().replace(/[.;,]$/, '')}; ${h.toLowerCase()}` : h; instr.focus(); } }, h)));
+    const go = el('button', { class: 'btn blue sm', type: 'button' }, '✨ Otimizar');
+    const status = el('span', { class: 'muted small aitpl-status' });
+    const out = el('div', { class: 'aitpl-out' });
+    panel.append(intro, instr, chips, el('div', { class: 'aitpl-go' }, go, status), out);
+    wrap.append(toggle, panel);
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      const texts = get();
+      if (!texts.some(t => String(t || '').trim())) { toast('Cole ou escreva o texto primeiro', 'warn'); return; }
+      busy = true; go.disabled = true; out.innerHTML = '';
+      const body = { kind, texts, vars, instructions: instr.value.trim() };
+      const t0 = Date.now();
+      try {
+        status.textContent = 'A IA está lendo o seu texto…';
+        let r = await api('/api/ai/template', { method: 'POST', body });
+        for (let i = 0; r.pending && i < 140; i++) {
+          status.textContent = `A IA do seu computador está trabalhando… ${Math.round((Date.now() - t0) / 1000)}s${r.online === false ? ' (o agente não está conectado — espera até 10 min)' : ''}`;
+          await new Promise(res => setTimeout(res, i < 10 ? 3000 : 5000));
+          const x = await api('/api/ai/template', { method: 'POST', body: { ...body, job: r.job_id } });
+          r = x.pending ? { ...r, ...x, pending: true } : x;
+        }
+        if (r.pending) throw new Error('A IA do seu computador não respondeu. Confira o agente em Configurações → IA.');
+        if (r.error) throw new Error(r.error);
+        status.textContent = '';
+        render(r, texts);
+      } catch (e) { status.textContent = ''; out.appendChild(el('div', { class: 'aitpl-err' }, e.message)); }
+      finally { busy = false; go.disabled = false; }
+    };
+    go.onclick = run;
+    instr.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    function render(r, before) {
+      out.innerHTML = '';
+      if (r.intent) out.appendChild(el('div', { class: 'aitpl-intent' }, el('strong', {}, 'Para que serve: '), r.intent));
+      r.texts.forEach((t, i) => {
+        if (!before[i]?.trim()) return;
+        const card = el('div', { class: 'aitpl-card' });
+        if (r.texts.length > 1) card.appendChild(el('div', { class: 'aitpl-lbl' }, labels[i] || `Texto ${i + 1}`));
+        card.appendChild(tplRich(t, vars));
+        const max = kind === 'receipt' ? 6000 : 350;
+        card.appendChild(el('div', { class: `muted small ${t.length > max ? 'aitpl-over' : ''}` }, `${t.length}/${max} caracteres${t === before[i].trim() ? ' · igual ao seu' : ''}`));
+        out.appendChild(card);
+      });
+      if (r.swaps?.length) {
+        const ul = el('ul', { class: 'aitpl-swaps' });
+        r.swaps.forEach(x => ul.appendChild(el('li', {}, el('span', {}, `"${x.from}"`), ' → ', el('code', {}, x.to), x.what ? el('span', { class: 'muted' }, ` (${x.what})`) : '')));
+        out.append(el('div', { class: 'small aitpl-sub' }, 'O que virou variável:'), ul);
+      }
+      if (r.notes) out.appendChild(el('div', { class: 'muted small' }, r.notes));
+      (r.warnings || []).forEach(w => out.appendChild(el('div', { class: 'aitpl-warn small' }, `⚠ ${w}`)));
+      const use = el('button', { class: 'btn green sm', type: 'button', onclick: () => { set(r.texts.map((t, i) => before[i]?.trim() ? t : before[i])); out.innerHTML = ''; out.appendChild(el('div', { class: 'small aitpl-ok' }, '✓ Texto trocado. Confira e salve.')); } }, 'Usar este texto');
+      const again = el('button', { class: 'btn ghost sm', type: 'button', onclick: run }, 'Tentar de novo');
+      const drop = el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { out.innerHTML = ''; } }, 'Descartar');
+      out.appendChild(el('div', { class: 'aitpl-actions' }, use, again, drop));
+    }
+    return wrap;
+  }
+  // the 4 post-sale messages of a modal (product editor and template library)
+  function aiTplForModal(attr) {
+    const tas = () => [0, 1, 2, 3].map(i => document.querySelector(`#modal textarea[${attr}="${i}"]`));
+    const box = aiTplBox({ kind: 'msgs', vars: MSG_VARS, labels: ['Mensagem 1', 'Mensagem 2', 'Mensagem 3', 'Mensagem 4'],
+      get: () => tas().map(t => t?.value || ''),
+      set: arr => tas().forEach((t, i) => { if (t && arr[i] !== undefined) { t.value = arr[i]; t.dispatchEvent(new Event('input', { bubbles: true })); } }) });
+    const ed = document.querySelector('#modal .msg-editor');
+    const help = ed?.querySelector('.msg-vars');
+    if (ed) ed.insertBefore(box, help || null);
+  }
+
   // ════════════ AI CONFIG ════════════
   state.aiFaq = [];
 
@@ -4290,8 +4596,15 @@
       { label: 'gpt-4o', model: 'gpt-4o' },
     ],
     anthropic: [
-      { label: 'Claude Haiku (barato e rápido)', model: 'claude-haiku-4-5-20251001' },
-      { label: 'Claude Sonnet', model: 'claude-sonnet-4-5' },
+      { label: 'Claude Haiku 5.5 (barato e rápido)', model: 'claude-haiku-5-5' },
+      { label: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5' },
+    ],
+    // the model of the Ollama in your computer; empty = the one the installer chose
+    local_agent: [
+      { label: 'O modelo instalado no computador (recomendado)', model: '' },
+      { label: 'Qwen3 30B — Mac com 32 GB ou mais de memória', model: 'qwen3:30b-a3b-instruct-2507-q4_K_M' },
+      { label: 'Gemma 3 12B — 16 GB de memória', model: 'gemma3:12b' },
+      { label: 'Llama 3.2 3B — 8 GB (respostas mais simples)', model: 'llama3.2:3b' },
     ],
   };
   const AI_HINTS = {
@@ -4299,8 +4612,11 @@
     openai_compat: 'Qualquer serviço que fale o protocolo da OpenAI. Para IA local, o PC precisa ficar ligado e acessível pela internet (Cloudflare Tunnel). Modelos pequenos erram mais o formato — nesse caso a resposta vira sugestão em vez de envio automático.',
     openai: 'Serviço pago por uso. Custa frações de centavo por resposta no seu volume.',
     anthropic: 'Serviço pago por uso, com endpoint próprio. A assinatura do Claude Pro não serve aqui — é preciso chave da API.',
-    local_agent: 'A IA roda no seu PC com Ollama. Um agente busca as perguntas aqui — sem túnel, sem porta aberta, sem IP fixo. Com o PC desligado, as perguntas viram sugestões no Inbox.',
+    local_agent: 'A IA roda no seu computador (Ollama). Não tem custo por resposta; o computador precisa estar ligado. Instale com o comando abaixo.',
   };
+  const AGENT_MODEL_HINT = 'Nome do modelo no Ollama do computador (ex.: qwen3:30b-a3b-instruct-2507-q4_K_M). Vazio = o que o instalador escolheu. Se o computador não tiver o modelo escolhido, ele usa o dele e avisa.';
+  const AI_MODEL_PH = { workers_ai: '@cf/meta/llama-3.1-8b-instruct', openai_compat: 'nome do modelo no provedor', openai: 'gpt-4o-mini', anthropic: 'claude-haiku-5-5',
+    local_agent: 'vazio = o modelo que o instalador escolheu' };
 
   function applyAIProviderUI() {
     const prov = $('ai-provider')?.value || 'openai';
@@ -4308,16 +4624,23 @@
     show('ai-baseurl-row', prov === 'openai_compat');
     show('ai-key-row', prov !== 'workers_ai' && prov !== 'local_agent');
     show('ai-agent-box', prov === 'local_agent');
-    if (prov === 'local_agent') loadAgentStatus();
-    show('ai-preset-row', true);
+    if (prov === 'local_agent') { loadAgentStatus(); loadAgentSetup(); }
+    const presets = AI_PRESETS[prov] || [];
+    show('ai-preset-row', presets.length > 0);
     const hint = $('ai-provider-hint');
     if (hint) hint.textContent = AI_HINTS[prov] || '';
     const sel = $('ai-preset');
     if (sel) {
       sel.innerHTML = '<option value="">— escolher preset —</option>';
-      (AI_PRESETS[prov] || []).forEach((pr, i) =>
-        sel.appendChild(el('option', { value: String(i) }, pr.label)));
+      presets.forEach((pr, i) => sel.appendChild(el('option', { value: String(i) }, pr.label)));
     }
+    if ($('ai-model')) $('ai-model').placeholder = AI_MODEL_PH[prov] || '';
+    const mh = $('ai-model-hint');
+    if (mh) {
+      mh.classList.toggle('hidden', prov !== 'local_agent');
+      mh.textContent = AGENT_MODEL_HINT;
+    }
+    if (prov !== 'local_agent') { const dl = $('ai-model-list'); if (dl) dl.innerHTML = ''; }
   }
 
   async function loadAIConfig() {
@@ -4397,13 +4720,31 @@
     const resultEl = $('ai-test-result');
     if (resultEl) resultEl.innerHTML = '<span class="muted small">Testando…</span>';
     try {
-      const r = await api('/api/ai/test', { method: 'POST', body: {
+      let r = await api('/api/ai/test', { method: 'POST', body: {
         question: 'Olá, consegue me enviar o produto agora?',
         provider: $('ai-provider')?.value || undefined,
         base_url: $('ai-baseurl')?.value || undefined,
         model: $('ai-model')?.value || undefined,
         api_key: $('ai-key')?.value || undefined,
       }});
+      // local AI: the question goes to the computer; the answer comes back here
+      if (r.pending) {
+        const t0 = Date.now();
+        const wait = () => { if (resultEl) resultEl.innerHTML = `<span class="muted small">Pergunta enviada para o seu computador… ${Math.round((Date.now() - t0) / 1000)}s${r.online === false ? ' — o agente não está conectado: a pergunta espera até 10 minutos.' : ''}</span>`; };
+        wait();
+        const job = r.job_id;
+        r = null;
+        for (let i = 0; i < 100 && !r; i++) {
+          await new Promise(res => setTimeout(res, i < 10 ? 2000 : 5000));
+          const x = await api(`/api/ai/test?job=${encodeURIComponent(job)}`);
+          if (x.error) throw new Error(x.error);
+          if (!x.pending) r = { ...x, latency_ms: Date.now() - t0 };
+          else wait();
+        }
+        if (!r) throw new Error('O computador não respondeu. Confira se o agente está ligado (quadro abaixo).');
+        if (r.error && !r.reply) throw new Error(r.error);
+        loadAgentStatus();
+      }
       if (resultEl) {
         const modeLabel = { auto: '✅ Responderia automaticamente', suggest: '📝 Geraria sugestão para revisão', skip: '⚠ Passaria para você' }[r.mode] || r.mode;
         resultEl.innerHTML = `
@@ -4415,7 +4756,7 @@
           </div>`;
       }
     } catch (e) {
-      if (resultEl) resultEl.innerHTML = `<span class="small" style="color:var(--danger)">Erro: ${esc(e.message)}</span>`;
+      if (resultEl) resultEl.innerHTML = `<span class="small" style="color: var(--danger-text)">Erro: ${esc(e.message)}</span>`;
     }
   }
 
@@ -4482,12 +4823,22 @@
     bind('btn-cr-copy-url', 'click', crCopyFromLink);
     bind('cr-copy-url', 'keydown', e => { if (e.key === 'Enter') crCopyFromLink(); });
     bind('btn-cr-add-var', 'click', () => crAddVar(''));
-    bind('btn-cr-match-net', 'click', crMatchNet);
+    bind('btn-cr-match-net', 'click', () => crMatchNet('premium'));
+    bind('btn-cr-match-classic', 'click', () => crMatchNet('classic'));
     for (const f of CR_FMT) {
-      bind(f.check, 'change', () => { crFormatUI(); crFees(); });
+      bind(f.check, 'change', () => { crFormatUI(); crShipUI(); crFees(); });
       // digitar um preço já marca o formato
-      bind(f.price, 'input', () => { const c = $(f.check); if (c && !c.checked && crNum($(f.price).value) > 0) { c.checked = true; crFormatUI(); } clearTimeout(state.cr.feeT); state.cr.feeT = setTimeout(crFees, 600); });
+      bind(f.price, 'input', () => { const c = $(f.check); if (c && !c.checked && crNum($(f.price).value) > 0) { c.checked = true; crFormatUI(); } crMatchUI(); crShipUI(); clearTimeout(state.cr.feeT); state.cr.feeT = setTimeout(crFees, 600); });
     }
+    // delivery (v6.37)
+    bind('cr-shipping', 'change', () => {
+      try { if (state.cr.cat) localStorage.setItem(`mlas_cr_ship:${state.cr.cat.id}`, $('cr-shipping').value); } catch { /* ignore */ }
+      crShipUI(); crFees();
+    });
+    bind('cr-free-ship', 'change', () => { crShipUI(); crFees(); });
+    bind('cr-condition', 'change', () => crFees());
+    for (const [k] of CR_PKG) bind(`cr-pkg-${k}`, 'input', () => { state.cr.pkgFromCat = false; crShipUI(); clearTimeout(state.cr.feeT); state.cr.feeT = setTimeout(crFees, 700); });
+    bind('btn-cr-ai-attrs', 'click', crAIFillAttrs);
     bind('btn-cr-predict', 'click', crPredict);
     bind('cr-predict-q', 'keydown', e => { if (e.key === 'Enter') crPredict(); });
     bind('cr-title', 'input', crTitleCount);
@@ -4563,7 +4914,7 @@
         b.append(el('strong', {}, c.category_name || c.category_id), el('span', { class: 'muted small' }, c.path || c.domain_name || ''));
         box.appendChild(b);
       });
-    } catch (e) { box.innerHTML = ''; box.appendChild(el('div', { class: 'small', style: 'color:var(--danger)' }, e.message)); }
+    } catch (e) { box.innerHTML = ''; box.appendChild(el('div', { class: 'small', style: 'color: var(--danger-text)' }, e.message)); }
   }
 
   // Resolves true only when the form was actually filled with this category
@@ -4586,7 +4937,7 @@
         return false;
       }
       // not a final category: let the user go one level down
-      info.appendChild(el('div', { class: 'small', style: 'color:var(--warning);margin-bottom:6px' }, `"${cat.name}" é uma categoria geral. Escolha uma mais específica:`));
+      info.appendChild(el('div', { class: 'small', style: 'color: var(--warning-text);margin-bottom:6px' }, `"${cat.name}" é uma categoria geral. Escolha uma mais específica:`));
       const wrap = el('div', { class: 'cr-children' });
       kids.forEach(ch => wrap.appendChild(el('button', { class: 'btn ghost sm', onclick: () => crSelectCategory(ch.id, prefill, draft, onReady) }, ch.name)));
       info.appendChild(wrap);
@@ -4603,11 +4954,20 @@
     const s = cat.settings || {};
     const t = $('cr-title'); t.maxLength = s.max_title_length || 60; crTitleCount();
     const cond = $('cr-condition'); cond.innerHTML = '';
-    (s.item_conditions && s.item_conditions.length ? s.item_conditions : ['new']).forEach(c => cond.appendChild(el('option', { value: c }, COND_LABEL[c] || c)));
+    const conds = s.item_conditions && s.item_conditions.length ? s.item_conditions : ['new'];
+    // "Novo" first: most listings are new products
+    [...conds].sort((a, b) => (a === 'new' ? -1 : b === 'new' ? 1 : 0)).forEach(c => cond.appendChild(el('option', { value: c }, COND_LABEL[c] || c)));
+    if (conds.includes('new')) cond.value = 'new';
+    // delivery: your account's modes (v6.37), Mercado Envios first; the last
+    // choice for this category is remembered (a digital product keeps "sem envio")
     const ship = $('cr-shipping'); ship.innerHTML = '';
-    const modes = (s.shipping_modes && s.shipping_modes.length) ? s.shipping_modes : ['not_specified'];
+    const modes = cat.ship?.modes?.length ? cat.ship.modes : (s.shipping_modes && s.shipping_modes.length ? s.shipping_modes : ['me2', 'not_specified']);
     modes.forEach(mo => ship.appendChild(el('option', { value: mo }, SHIP_LABEL[mo] || mo)));
-    if (modes.includes('not_specified')) ship.value = 'not_specified';
+    let lastMode = ''; try { lastMode = localStorage.getItem(`mlas_cr_ship:${cat.id}`) || ''; } catch { /* ignore */ }
+    // digital products (software, licenses, gift cards…) are delivered by message
+    const digital = /software|licen[cç]a|gift ?card|cart[aã]o[- ]?(presente|pr[eé]-?pago)|assinatura|ingresso|e-?book|digita/i.test(`${cat.path || ''} ${cat.name || ''}`);
+    ship.value = modes.includes(lastMode) ? lastMode : digital && modes.includes('not_specified') ? 'not_specified' : modes.includes('me2') ? 'me2' : modes[0];
+    crPkgFill(cat, prefill, draft);
     // values from a draft/template or from the category predictor
     const cur = {};
     for (const a of (draft?.attributes || prefill || [])) if (a && a.id) cur[a.id] = a;
@@ -4615,11 +4975,69 @@
     if (draft) crFillForm(draft);
     $('cr-photo-max').textContent = `até ${Math.min(10, s.max_pictures_per_item || 10)} fotos`;
     if (onReady) onReady();
-    crRenderVars(); crFormatUI();
+    crRenderVars(); crFormatUI(); crShipUI();
     crFees();
     crAutosave();
     $('cr-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return true;
+  }
+
+  // ── Entrega: Mercado Envios, frete grátis e medidas do pacote (v6.37) ──
+  const CR_PKG = [['h', 'SELLER_PACKAGE_HEIGHT', 'cm'], ['w', 'SELLER_PACKAGE_WIDTH', 'cm'], ['l', 'SELLER_PACKAGE_LENGTH', 'cm'], ['g', 'SELLER_PACKAGE_WEIGHT', 'g']];
+  const crPkgAttrs = () => (state.cr.cat?.attributes || []).filter(a => a.pkg).map(a => a.id);
+  // package fields: from the draft / your listing, else the category's usual size
+  function crPkgFill(cat, prefill = [], draft = null) {
+    const fromAttrs = {};
+    for (const a of (draft?.attributes || prefill || [])) {
+      const m = String(a?.value_name || '').match(/^([\d.,]+)/);
+      const k = CR_PKG.find(x => x[1] === a?.id);
+      if (k && m) fromAttrs[k[0]] = Math.round(Number(m[1].replace(',', '.')));
+    }
+    const src = draft?.package || (Object.keys(fromAttrs).length ? fromAttrs : null) || cat.ship?.dims || {};
+    for (const [k] of CR_PKG) { const i = $(`cr-pkg-${k}`); if (i) i.value = src[k] > 0 ? String(src[k]) : ''; }
+    state.cr.pkgFromCat = !draft?.package && !Object.keys(fromAttrs).length && !!cat.ship?.dims;
+    if ($('cr-free-ship')) $('cr-free-ship').checked = !!draft?.shipping?.free_shipping;
+  }
+  function crPkg() {
+    const v = {};
+    for (const [k] of CR_PKG) { const n = Math.round(crNum($(`cr-pkg-${k}`)?.value)); if (n > 0) v[k] = n; }
+    return v;
+  }
+  const crPkgDims = () => { const v = crPkg(); return v.h && v.w && v.l && v.g ? `${v.h}x${v.w}x${v.l},${v.g}` : ''; };
+  function crShipUI() {
+    const me2 = $('cr-shipping')?.value === 'me2';
+    $('cr-ship-me2')?.classList.toggle('hidden', !me2);
+    if (!me2) return;
+    const prices = crFormatsAll().filter(f => f.on && f.priceVal > 0);
+    const over = prices.filter(f => f.priceVal >= 79), under = prices.filter(f => f.priceVal < 79);
+    const free = $('cr-free-ship'), note = $('cr-free-note');
+    if (free) { free.disabled = !under.length && over.length > 0; if (free.disabled) free.checked = true; }
+    if (note) note.textContent = over.length && !under.length ? 'A partir de R$ 79 o frete grátis é obrigatório no Mercado Envios — o frete sai do seu valor.'
+      : over.length ? `${over.map(f => f.name).join(' e ')} (a partir de R$ 79): frete grátis obrigatório. ${under.map(f => f.name).join(' e ')}: ${free?.checked ? 'você paga o frete' : 'o comprador paga o frete'}.`
+      : 'Abaixo de R$ 79 o frete é do comprador, a não ser que você marque o frete grátis.';
+    const pn = $('cr-pkg-note');
+    if (pn) pn.textContent = crPkgAttrs().length ? '— vão no anúncio e o Mercado Livre usa para calcular o frete' + (state.cr.pkgFromCat ? ' (preenchido com a medida comum da categoria: confira)' : '')
+      : state.cr.pkgFromCat ? '— medida comum desta categoria, usada aqui só para estimar o frete' : '— usadas aqui só para estimar o frete';
+  }
+  // what you pay for the shipping of a new listing (ML's quote; cached)
+  async function crShipAt(price, lt, dims) {
+    const key = `${state.cr.cat?.id}|${Number(price).toFixed(2)}|${lt}|${dims}|${$('cr-condition')?.value || 'new'}`;
+    if (!state.cr.shipCache) state.cr.shipCache = new Map();
+    if (!state.cr.shipCache.has(key)) {
+      const q = new URLSearchParams({ category_id: state.cr.cat?.id || '', price: Number(price).toFixed(2), listing_type: lt, dims, condition: $('cr-condition')?.value || 'new' });
+      const p = api(`/api/create/shipping?${q}`);
+      state.cr.shipCache.set(key, p);
+      p.catch(() => state.cr.shipCache.delete(key));
+    }
+    return state.cr.shipCache.get(key);
+  }
+  // the shipping you pay at a price (0 when the buyer pays it); null = unknown
+  async function crShipCost(price, lt) {
+    if ($('cr-shipping')?.value !== 'me2') return 0;
+    if (!(price >= 79 || $('cr-free-ship')?.checked)) return 0;
+    const dims = crPkgDims();
+    if (!dims) return null;
+    try { return (await crShipAt(price, lt, dims))?.cost ?? null; } catch { return null; }
   }
 
   function crShowForm(on) {
@@ -4630,7 +5048,7 @@
   function crRenderAttrs(cat, cur) {
     const req = $('cr-attrs-required'), more = $('cr-attrs-more');
     req.innerHTML = ''; more.innerHTML = '';
-    const attrs = cat.attributes || [];
+    const attrs = (cat.attributes || []).filter(a => !a.pkg);
     const important = a => a.required || ['BRAND', 'MODEL', 'GTIN', 'EMPTY_GTIN_REASON'].includes(a.id);
     const main = attrs.filter(important);
     const rest = attrs.filter(a => !important(a)).sort((a, b) => (a.relevance || 2) - (b.relevance || 2));
@@ -4727,6 +5145,9 @@
     $('cr-qty').value = d.available_quantity ?? 1;
     if (d.condition && [...$('cr-condition').options].some(o => o.value === d.condition)) $('cr-condition').value = d.condition;
     if (d.shipping?.mode && [...$('cr-shipping').options].some(o => o.value === d.shipping.mode)) $('cr-shipping').value = d.shipping.mode;
+    if ($('cr-free-ship')) $('cr-free-ship').checked = !!d.shipping?.free_shipping;
+    if (d.package) for (const [k] of CR_PKG) { const i = $(`cr-pkg-${k}`); if (i && d.package[k] > 0) i.value = String(d.package[k]); }
+    crShipUI();
     $('cr-desc').value = d.description || '';
     state.cr.pictures = (d.pictures || []).filter(p => p && (p.id || p.url)).slice(0, 10).map(p => ({ id: p.id || '', url: p.url || '' }));
     crRenderPhotos();
@@ -4758,12 +5179,34 @@
       listing_type_id: first.lt,
       condition: $('cr-condition')?.value || 'new',
       currency_id: 'BRL', buying_mode: 'buy_it_now',
-      shipping: { mode: $('cr-shipping')?.value || 'not_specified', local_pick_up: false, free_shipping: false },
+      shipping: { mode: $('cr-shipping')?.value || 'not_specified', local_pick_up: false,
+        free_shipping: $('cr-shipping')?.value === 'me2' && !!$('cr-free-ship')?.checked },
+      package: crPkg(),
       pictures: state.cr.pictures.map(p => p.id ? { id: p.id, url: p.url } : { url: p.url }),
-      attributes: state.cr.cat ? crCollectAttrs() : [],
+      attributes: state.cr.cat ? [...crCollectAttrs(), ...crPkgAttrValues()] : [],
       sale_terms: terms,
       description: ($('cr-desc')?.value || '').trim(),
     };
+  }
+
+  // the package as the category's own attributes (only when the category has them)
+  function crPkgAttrValues() {
+    if ($('cr-shipping')?.value !== 'me2') return [];
+    const attrs = (state.cr.cat?.attributes || []).filter(a => a.pkg), v = crPkg(), out = [];
+    for (const [k, id, unit] of CR_PKG) {
+      const a = attrs.find(x => x.id === id);
+      if (!a || !(v[k] > 0)) continue;
+      // in the unit the category accepts (cm/g normally; kg, mm or m if those are the only ones)
+      const units = (a.units || []).map(u => String(u).trim());
+      let val = v[k], u = unit;
+      if (units.length && !units.includes(unit)) {
+        const conv = unit === 'g' ? { kg: 1 / 1000 } : { mm: 10, m: 1 / 100 };
+        const alt = Object.keys(conv).find(x => units.includes(x));
+        if (alt) { val = +(v[k] * conv[alt]).toFixed(3); u = alt; }
+      }
+      out.push({ id, value_name: `${val} ${u}` });
+    }
+    return out;
   }
 
   function crCollectSender() {
@@ -4980,22 +5423,41 @@
     const fm = crFormatsAll();
     const netBy = {};
     const lines = {};
+    const me2 = $('cr-shipping')?.value === 'me2', dims = crPkgDims();
+    let shipNote = '';
     if (state.cr.cat) {
       for (const f of fm) {
         if (!f.on || !(f.priceVal > 0)) continue;
         try {
           const x = (await crFeeAt(f.priceVal) || []).find(z => z.listing_type_id === f.lt);
           if (!x) { lines[f.lt] = 'tarifa não informada pelo ML'; continue; }
-          netBy[f.lt] = { price: f.priceVal, net: x.net };
-          lines[f.lt] = `Tarifa ${crBrl(x.fee)}${x.percentage ? ` (${String(x.percentage).replace('.', ',')}%${x.fixed_fee ? ' + ' + crBrl(x.fixed_fee) : ''})` : ''} · Você recebe ${crBrl(x.net)}`;
+          const feeTxt = `Tarifa ${crBrl(x.fee)}${x.percentage ? ` (${String(x.percentage).replace('.', ',')}%${x.fixed_fee ? ' + ' + crBrl(x.fixed_fee) : ''})` : ''}`;
+          // shipping (v6.37): what you pay when the shipping is free for the buyer
+          let shipTxt = '', net = x.net, approx = false;
+          if (me2) {
+            const free = f.priceVal >= 79 || $('cr-free-ship')?.checked;
+            if (!free) shipTxt = 'Frete pago pelo comprador';
+            else if (!dims) shipTxt = 'Frete: informe as medidas do pacote';
+            else {
+              try {
+                const q = await crShipAt(f.priceVal, f.lt, dims);
+                shipTxt = `Frete ≈ ${crBrl(q.cost)}`; net = Math.round((x.net - q.cost) * 100) / 100; approx = true;
+                if (q.logistic_label) shipNote = `Frete calculado pelo Mercado Livre (${q.logistic_label}) para um pacote de ${dims.replace(',', ' cm, ')} g.`;
+              } catch (e) { shipTxt = `Frete não calculado (${e.message})`; }
+            }
+          } else if ($('cr-shipping')?.value) shipTxt = 'Sem frete pelo Mercado Livre';
+          netBy[f.lt] = { price: f.priceVal, net, fee_net: x.net };
+          lines[f.lt] = [feeTxt, shipTxt, `Você recebe ${approx ? '≈ ' : ''}${crBrl(net)}`].filter(Boolean).join(' · ');
         } catch (e) { lines[f.lt] = 'não consegui consultar a tarifa'; }
       }
     }
     if (seq !== state.cr.feeSeq) return; // a newer calculation is on its way
     state.cr.netBy = netBy;
     for (const f of fm) { const e = $(f.fee); if (e) e.textContent = lines[f.lt] || ''; }
+    crMatchUI();
     box.innerHTML = '';
-    if (Object.keys(lines).length) box.appendChild(el('div', {}, 'Valores estimados pelo Mercado Livre, antes de impostos e frete.'));
+    if (Object.keys(lines).length) box.appendChild(el('div', {}, me2 ? 'Valores estimados pelo Mercado Livre, antes de impostos.' : 'Valores estimados pelo Mercado Livre, antes de impostos e frete.'));
+    if (shipNote) box.appendChild(el('div', {}, shipNote));
     const nc = netBy.gold_special?.net, np = netBy.gold_pro?.net;
     if (nc != null && np != null) {
       const d = np - nc;
@@ -5005,36 +5467,64 @@
     crRenderBatch();
   }
 
-  // Premium price that leaves the same net as the Clássico. Fees are a
+  // "= mesmo líquido do …" shows on a format when the other one has a price
+  function crMatchUI() {
+    const fm = crFormatsAll();
+    $('btn-cr-match-net')?.classList.toggle('hidden', !(fm[0].priceVal > 0));
+    $('btn-cr-match-classic')?.classList.toggle('hidden', !(fm[1].priceVal > 0));
+  }
+  // Price of one format that leaves the same net as the other. Fees are a
   // percentage plus, on cheap items, a fixed amount that disappears above a
   // price threshold — so the net jumps there. The net only grows with the
   // price, so after the estimate the cheapest price that reaches the target is
   // found by bisection between the last price that fell short and the first
   // that reached it, every point checked with Mercado Livre's own fee table.
-  async function crMatchNet() {
+  async function crMatchNet(to = 'premium') {
     if (!state.cr.cat) return;
-    const pc = crNum($('cr-price')?.value);
-    if (!(pc > 0)) { toast('Informe primeiro o preço do Clássico', 'warn'); return; }
-    const btn = $('btn-cr-match-net'), label = btn ? btn.textContent : '';
+    // from: the format with the price; dst: the one that gets a price
+    const [from, dst] = to === 'classic' ? [CR_FMT[1], CR_FMT[0]] : [CR_FMT[0], CR_FMT[1]];
+    const pc = crNum($(from.price)?.value);
+    if (!(pc > 0)) { toast(`Informe primeiro o preço do ${from.name}`, 'warn'); return; }
+    const btn = $(to === 'classic' ? 'btn-cr-match-classic' : 'btn-cr-match-net'), label = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Calculando…'; }
     try {
-      const fc = (await crFeeAt(pc) || []).find(f => f.listing_type_id === 'gold_special');
-      if (!fc) { toast('O Mercado Livre não informou a tarifa do Clássico', 'warn'); return; }
-      const target = fc.net, tried = [];
-      const netAt = async p => { const fp = (await crFeeAt(p) || []).find(f => f.listing_type_id === 'gold_pro'); if (fp) tried.push({ price: p, net: fp.net }); return fp; };
-      let pp = pc;
-      for (let i = 0; i < 6; i++) {
-        const fp = await netAt(pp);
-        if (!fp) break;
-        if (fp.net >= target - 0.005) break;
-        const pct = (Number(fp.percentage) || 0) / 100;
-        let next = pct > 0 && pct < 0.9 ? (target + (Number(fp.fixed_fee) || 0)) / (1 - pct) : pp + (target - fp.net) * 1.25;
-        next = Math.ceil(next * 100 - 1e-6) / 100;
-        if (next <= pp || tried.some(t => Math.abs(t.price - next) < 0.005)) next = Math.ceil((pp * 1.1) * 100) / 100;
-        pp = next;
+      const fc = (await crFeeAt(pc) || []).find(f => f.listing_type_id === from.lt);
+      if (!fc) { toast(`O Mercado Livre não informou a tarifa do ${from.name}`, 'warn'); return; }
+      // the shipping you pay counts too (below R$ 79 only if you offer free shipping)
+      const me2 = $('cr-shipping')?.value === 'me2', freeAll = !!$('cr-free-ship')?.checked;
+      let shipF = 0, ship = 0, shipKnown = true;
+      if (me2) {
+        // each format with its own quote (Mercado Livre may charge them differently)
+        const [cf, cd] = await Promise.all([crShipCost(Math.max(pc, 79), from.lt), crShipCost(Math.max(pc, 79), dst.lt)]);
+        if (cf == null || cd == null) shipKnown = false; else { shipF = cf; ship = cd; }
       }
+      const paysAt = p => me2 && shipKnown && (p >= 79 || freeAll);
+      const shipAt = p => paysAt(p) ? ship : 0;
+      const target = Math.round((fc.net - (paysAt(pc) ? shipF : 0)) * 100) / 100, tried = [];
+      const netAt = async p => { const fp = (await crFeeAt(p) || []).find(f => f.listing_type_id === dst.lt); if (fp) tried.push({ price: p, net: Math.round((fp.net - shipAt(p)) * 100) / 100 }); return fp ? { ...fp, net: Math.round((fp.net - shipAt(p)) * 100) / 100 } : null; };
       const reach = () => tried.filter(t => t.net >= target - 0.005).sort((a, b) => a.price - b.price)[0];
       const short = () => tried.filter(t => t.net < target - 0.005).sort((a, b) => b.price - a.price)[0];
+      // first guess: the fee of the other format at the same price, solved for the target
+      let pp = pc;
+      {
+        const f0 = (await crFeeAt(pc) || []).find(f => f.listing_type_id === dst.lt);
+        const pct0 = (Number(f0?.percentage) || 0) / 100;
+        if (f0 && pct0 > 0 && pct0 < 0.9) pp = Math.ceil((target + (Number(f0.fixed_fee) || 0) + shipAt(pc)) / (1 - pct0) * 100 - 1e-6) / 100;
+      }
+      // then one price that reaches the target and one that falls short, up or
+      // down (the Clássico from a Premium comes out cheaper), going further each
+      // round because the fee bands make the net jump
+      for (let i = 0; i < 8 && pp > 0; i++) {
+        const fp = await netAt(pp);
+        if (!fp || (reach() && short())) break;
+        const pct = Math.min(0.9, Math.max(0, (Number(fp.percentage) || 0) / 100));
+        const up = fp.net < target - 0.005;
+        const step = (Math.abs(target - fp.net) / (1 - pct) + 0.02) * 2 ** Math.max(0, i - 1);
+        let next = Math.round((up ? pp + step : pp - step) * 100) / 100;
+        if (next <= 0 || tried.some(t => Math.abs(t.price - next) < 0.005)) next = Math.round(pp * (up ? 1.1 : 0.9) * 100) / 100;
+        if (next <= 0) break;
+        pp = next;
+      }
       let hi = reach(), lo = short();
       for (let i = 0; i < 14 && hi && lo && hi.price - lo.price > 0.011; i++) {
         const mid = Math.round((lo.price + hi.price) / 2 * 100) / 100;
@@ -5044,15 +5534,16 @@
         if (fp.net >= target - 0.005) hi = { price: mid, net: fp.net }; else lo = { price: mid, net: fp.net };
       }
       const pick = hi;
-      if (!pick) { toast('Não consegui calcular o preço do Premium — preencha à mão', 'warn'); return; }
-      $('cr-price-premium').value = pick.price.toFixed(2);
-      $('cr-fmt-premium').checked = true;
-      crFormatUI();
+      if (!pick) { toast(`Não consegui calcular o preço do ${dst.name} — preencha à mão`, 'warn'); return; }
+      $(dst.price).value = pick.price.toFixed(2);
+      $(dst.check).checked = true;
+      crFormatUI(); crShipUI();
       await crFees(); crOnEdit();
       const diff = pick.net - target;
+      const extra = me2 && !shipKnown ? ' (sem o frete: faltam as medidas do pacote)' : me2 && (ship || shipF) ? ' (já descontado o frete)' : '';
       toast(Math.abs(diff) < 0.05
-        ? `Premium a ${crBrl(pick.price)}: você recebe ${crBrl(pick.net)}, igual ao Clássico`
-        : `Premium a ${crBrl(pick.price)}: você recebe ${crBrl(pick.net)} — ${crBrl(diff)} a mais que no Clássico (${crBrl(target)}). Por causa da faixa de tarifa do Mercado Livre, é o menor preço que não fica abaixo.`, 'ok', 8000);
+        ? `${dst.name} a ${crBrl(pick.price)}: você recebe ${crBrl(pick.net)}, igual ao ${from.name}${extra}`
+        : `${dst.name} a ${crBrl(pick.price)}: você recebe ${crBrl(pick.net)} — ${crBrl(diff)} a mais que no ${from.name} (${crBrl(target)})${extra}. Por causa da faixa de tarifa do Mercado Livre, é o menor preço que não fica abaixo.`, 'ok', 8000);
     } catch (e) { toast(e.message, 'err'); }
     finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
   }
@@ -5310,8 +5801,9 @@
     if (!(d.price > 0)) return 'Informe o preço.';
     if (state.cr.pictures.some(p => p.uploading)) return 'Espere as fotos terminarem de enviar.';
     if (!d.pictures.length) return 'Adicione pelo menos uma foto.';
-    const missing = (state.cr.cat?.attributes || []).filter(a => a.required && !d.attributes.some(x => x.id === a.id)).map(a => a.name);
+    const missing = (state.cr.cat?.attributes || []).filter(a => a.required && !a.pkg && !d.attributes.some(x => x.id === a.id)).map(a => a.name);
     if (missing.length) return `Preencha: ${missing.join(', ')}.`;
+    if (d.shipping?.mode === 'me2' && (state.cr.cat?.attributes || []).some(a => a.pkg && a.required) && !crPkgDims()) return 'Preencha as medidas e o peso do pacote em "Entrega".';
     return '';
   }
 
@@ -5486,7 +5978,7 @@
     }
     const warns = new Set();
     created.forEach(({ r }) => (r.warnings || []).forEach(w => w && w.message && warns.add(w.message)));
-    warns.forEach(w => box.appendChild(el('div', { class: 'small', style: 'color:var(--warning);margin-top:6px' }, `⚠ ${w}`)));
+    warns.forEach(w => box.appendChild(el('div', { class: 'small', style: 'color: var(--warning-text);margin-top:6px' }, `⚠ ${w}`)));
     if (senderRes === 'on') box.appendChild(el('div', { class: 'muted small', style: 'margin-top:6px' }, created.length > 1 ? 'Envio automático ativado nos anúncios novos.' : 'Envio automático ativado para este anúncio.'));
     if (senderRes === 'fail') {
       const w = el('div', { class: 'small', style: 'margin-top:8px' }, '⚠ Os anúncios foram criados, mas não consegui salvar o envio automático deles. ');
@@ -5542,13 +6034,29 @@
       notes: ($('cr-ai-notes')?.value || '') };
   }
 
+  // titles/description: cloud AIs answer now; the local agent through its queue (v6.37)
+  async function crAIText(body, what) {
+    let r = await api('/api/create/ai_text', { method: 'POST', body });
+    const t0 = Date.now();
+    for (let i = 0; r.pending && i < 140; i++) {
+      crAIStatus(`${what}: a IA do seu computador está escrevendo… ${Math.round((Date.now() - t0) / 1000)}s${r.online === false ? ' (o agente não está conectado — espera até 10 min)' : ''}`);
+      await new Promise(res => setTimeout(res, i < 10 ? 3000 : 5000));
+      const x = await api('/api/create/ai_text', { method: 'POST', body: { ...body, job: r.job_id } });
+      r = x.pending ? { ...r, pending: true } : x;
+    }
+    crAIStatus('');
+    if (r.pending) throw new Error('A IA do seu computador não respondeu. Confira o agente em Configurações → IA.');
+    if (r.error) throw new Error(r.error);
+    return r;
+  }
+
   async function crAIDesc() {
     const ta = $('cr-desc');
     if (ta.value.trim() && !await confirm('Substituir descrição', 'A IA vai escrever uma nova descrição no lugar da atual.', 'Substituir')) return;
     const btn = $('btn-cr-ai-desc'); btn.disabled = true; btn.textContent = '✨ Escrevendo…';
     try {
       let text = '';
-      try { text = (await api('/api/create/ai_text', { method: 'POST', body: crAIBody('description') })).text || ''; }
+      try { text = (await crAIText(crAIBody('description'), 'Descrição')).text || ''; }
       catch (e) {
         // the PC agent answers through the queue: same description, a little later (v6.35)
         if (!/agente/i.test(e.message) || !state.cr.cat) throw e;
@@ -5569,7 +6077,7 @@
     btn.disabled = true; btn.textContent = '✨ Pensando…';
     const box = $('cr-title-options'); box.innerHTML = '';
     try {
-      const r = await api('/api/create/ai_text', { method: 'POST', body: { ...crAIBody('title'), count: 5, avoid: crTitles() } });
+      const r = await crAIText({ ...crAIBody('title'), count: 5, avoid: crTitles() }, 'Nomes');
       const opts = (r.options || []).filter(o => !crTitles().some(t => crFold(t) === crFold(o)));
       if (!opts.length) { toast('A IA não trouxe nomes novos — tente de novo', 'warn'); return; }
       box.appendChild(el('div', { class: 'muted small' }, 'Sugestões da IA — revise antes de usar (ela pode errar):'));
@@ -5895,9 +6403,37 @@
     if (photos) lines.push(`✓ ${photos} foto(s) adicionada(s) do catálogo/fabricante.`);
     else if (cands.length) lines.push('Fotos: escolha abaixo, em "Fotos" (as de lojas e de outros sites não entram sozinhas).');
     if ((r.rejected || []).length) lines.push(`Descartei: ${r.rejected.map(x => `${x.name} (${x.reason})`).join('; ')}.`);
+    if (r.ai_error) lines.push(`A IA não preencheu: ${r.ai_error}`);
+    else if (!parts.length && (state.cr.ai.research?.catalog?.candidates || []).length && !state.cr.ai.research?.catalog?.chosen) lines.push('Escolha acima qual é o produto ("É este") para puxar a ficha oficial do catálogo.');
     if (missing.length) lines.push(`Falta preencher à mão (obrigatório): ${missing.join(', ')}.`);
     lines.forEach(l => box.appendChild(el('div', { class: /^✓/.test(l) ? '' : 'muted' }, l)));
   }
+  async function crAIFillAttrs() {
+    const ai = state.cr.ai, cat = state.cr.cat;
+    if (!cat) { toast('Escolha a categoria primeiro', 'warn'); return; }
+    if (ai.busy) { toast('A IA já está preenchendo — espere terminar', 'warn'); return; }
+    const btn = $('btn-cr-ai-attrs'), st = $('cr-attrs-status');
+    const fields = (cat.attributes || []).filter(a => !a.pkg && (!crAttrHas(a.id) || crAttrAuto(a.id))).map(a => a.id);
+    if (!fields.length) { if (st) st.textContent = 'A ficha já está toda preenchida.'; return; }
+    ai.busy = true; if (btn) { btn.disabled = true; btn.textContent = '✨ Preenchendo…'; }
+    if (st) { st.className = 'small cr-attrs-status muted'; st.textContent = 'Procurando o produto e preenchendo a ficha…'; }
+    try {
+      const g = await crAIGather(false);
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(),
+        facts: crAIFacts(g), want_title: false, want_description: false, notes: $('cr-ai-notes')?.value || '' });
+      const n = crApplyAI(r);
+      const more = $('cr-attrs-more')?.closest('details');
+      if (more && more.querySelector('.cr-src:not(.hidden)')) more.open = true;
+      const missing = (cat.attributes || []).filter(a => a.required && !a.pkg && !crAttrHas(a.id)).map(a => a.name);
+      const parts = [n ? `✓ ${n} campo(s) preenchido(s) — os amarelos vieram da IA: confira.` : 'Nenhum campo novo preenchido.'];
+      if (r.ai_error) parts.push(`A IA não respondeu: ${r.ai_error}`);
+      if (missing.length) parts.push(`Falta à mão: ${missing.join(', ')}.`);
+      if (st) { st.className = `small cr-attrs-status ${n ? '' : 'muted'}`; st.textContent = parts.join(' '); }
+      crAIStatus('');
+    } catch (e) { if (st) { st.className = 'small cr-attrs-status err'; st.textContent = e.message; } crAIStatus(''); }
+    finally { ai.busy = false; if (btn) { btn.disabled = false; btn.textContent = '✨ Preencher a ficha com IA'; } crOnEdit(); crAutosave(); }
+  }
+
   async function crAIOne(id, btn) {
     const cat = state.cr.cat; if (!cat) return;
     const label = btn.textContent; btn.disabled = true; btn.textContent = '…';

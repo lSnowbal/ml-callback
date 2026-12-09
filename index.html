@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6360">
+<link rel="stylesheet" href="style.css?v=6370">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -296,12 +296,13 @@
               <label class="cr-fmt-check"><input type="checkbox" id="cr-fmt-classic" checked> <span><strong>Clássico</strong><span class="muted small cr-fmt-desc">tarifa menor</span></span></label>
               <label class="cr-fmt-price">R$ <input id="cr-price" type="number" min="0" step="0.01" placeholder="0,00" aria-label="Preço no Clássico"></label>
               <span class="cr-fmt-fee muted small" id="cr-fee-classic"></span>
+              <button class="btn ghost sm cr-match hidden" id="btn-cr-match-classic" type="button" title="Calcula o preço do Clássico para você receber o mesmo valor líquido do Premium">= mesmo líquido do Premium</button>
             </div>
             <div class="cr-format" id="cr-fmt-row-premium">
               <label class="cr-fmt-check"><input type="checkbox" id="cr-fmt-premium"> <span><strong>Premium</strong><span class="muted small cr-fmt-desc">parcelado sem juros, mais exposição</span></span></label>
               <label class="cr-fmt-price">R$ <input id="cr-price-premium" type="number" min="0" step="0.01" placeholder="0,00" aria-label="Preço no Premium"></label>
               <span class="cr-fmt-fee muted small" id="cr-fee-premium"></span>
-              <button class="btn ghost sm cr-match" id="btn-cr-match-net" title="Calcula o preço do Premium para você receber o mesmo valor líquido do Clássico">= mesmo líquido do Clássico</button>
+              <button class="btn ghost sm cr-match hidden" id="btn-cr-match-net" type="button" title="Calcula o preço do Premium para você receber o mesmo valor líquido do Clássico">= mesmo líquido do Clássico</button>
             </div>
           </div>
           <div id="cr-fees" class="cr-fees-notes muted small"></div>
@@ -311,6 +312,17 @@
             <label>Estoque (em cada anúncio)<input id="cr-qty" type="number" min="1" value="1"></label>
             <label>Condição<select id="cr-condition"></select></label>
             <label>Entrega<select id="cr-shipping"></select></label>
+          </div>
+          <div id="cr-ship-me2" class="cr-ship hidden">
+            <label class="cr-check"><input type="checkbox" id="cr-free-ship"> <span>Frete grátis para o comprador <span class="muted small">(você paga o frete)</span></span></label>
+            <div class="muted small" id="cr-free-note"></div>
+            <div class="cr-sub" style="margin-top:10px">Medidas do pacote <span class="muted small" id="cr-pkg-note"></span></div>
+            <div class="cr-pkg-grid">
+              <label>Altura (cm)<input id="cr-pkg-h" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
+              <label>Largura (cm)<input id="cr-pkg-w" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
+              <label>Comprimento (cm)<input id="cr-pkg-l" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
+              <label>Peso (g)<input id="cr-pkg-g" type="number" min="1" max="99999" step="1" inputmode="numeric"></label>
+            </div>
           </div>
           <div class="cr-row3">
             <label>Garantia
@@ -340,7 +352,8 @@
       </div>
 
       <div class="block hidden" id="cr-attrs-block">
-        <div class="block-head"><h2>4. Ficha técnica</h2></div>
+        <div class="block-head"><h2>4. Ficha técnica</h2><button class="btn ghost sm" id="btn-cr-ai-attrs" type="button">✨ Preencher a ficha com IA</button></div>
+        <div id="cr-attrs-status" class="small cr-attrs-status"></div>
         <div id="cr-gtin-note" class="muted small hidden" style="margin-bottom:8px">Sem código de barras (comum em software/chave digital)? Deixe o GTIN vazio e escolha o motivo em "Motivo de GTIN vazio".</div>
         <div id="cr-attrs-required" class="cr-attrs"></div>
         <details class="templates-section" style="margin-top:12px">
@@ -902,13 +915,14 @@
       </div>
 
       <!-- Multi-account selector -->
-      <div class="block">
+      <div class="block" id="accounts-block">
         <div class="block-head">
-          <h2>Conta ativa do Mercado Livre</h2>
-          <button class="btn green sm" id="btn-save-account">+ Salvar conta atual</button>
+          <h2>Contas do Mercado Livre</h2>
+          <button class="btn green sm" id="btn-add-account">+ Adicionar outra conta</button>
         </div>
-        <p class="muted small">Salve múltiplas contas e alterne entre elas. Cada conta tem seus próprios produtos, mensagens, fila e estatísticas.</p>
+        <p class="muted small">A conta ativa é a que o painel e o envio automático usam agora. Cada conta tem seus próprios produtos, mensagens, fila e estatísticas — troque quando quiser.</p>
         <div id="accounts-list" style="margin-top:12px"></div>
+        <div id="accounts-add" class="acc-add hidden"></div>
       </div>
 
       <!-- Telegram -->
@@ -993,7 +1007,7 @@
               <option value="openai_compat">Compatível com OpenAI — IA local (Ollama/LM Studio), DeepSeek, Qwen, Kimi, GLM, Groq</option>
               <option value="openai">OpenAI (oficial)</option>
               <option value="anthropic">Anthropic / Claude</option>
-              <option value="local_agent">IA local via agente (roda no seu PC, sem túnel)</option>
+              <option value="local_agent">IA local no seu computador (Mac com Ollama, sem túnel)</option>
             </select>
           </label>
           <div class="muted small" id="ai-provider-hint" style="margin-top:6px"></div>
@@ -1014,8 +1028,35 @@
 
         <div style="margin-top:10px">
           <label class="muted small">Modelo
-            <input type="text" id="ai-model" placeholder="@cf/meta/llama-3.1-8b-instruct" style="display:block;width:100%;margin-top:4px">
+            <input type="text" id="ai-model" list="ai-model-list" placeholder="@cf/meta/llama-3.1-8b-instruct" style="display:block;width:100%;margin-top:4px">
           </label>
+          <datalist id="ai-model-list"></datalist>
+          <div class="muted small hidden" id="ai-model-hint" style="margin-top:4px"></div>
+        </div>
+
+        <div id="ai-agent-box" class="hidden" style="margin-top:14px">
+          <div class="agent-box">
+            <div class="agent-head"><strong>IA no seu computador</strong> <span id="ai-agent-status" class="muted small"></span></div>
+            <div id="ai-agent-computers" class="agent-computers"></div>
+            <ol class="agent-steps">
+              <li>Instale o <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> no Mac e abra o app uma vez.</li>
+              <li>Abra o Terminal do Mac, cole este comando e tecle Enter:
+                <div class="agent-cmd"><code id="ai-agent-cmd">carregando…</code><button class="btn dark sm" type="button" id="btn-agent-copy">Copiar</button></div>
+                <div class="muted small">Ele confere o que falta (Node.js, Ollama), baixa o modelo de IA e deixa o agente abrindo sozinho quando você entra no Mac. Na primeira vez leva alguns minutos.</div>
+              </li>
+              <li>Pronto: aparece aqui o nome do seu computador com 🟢. Clique em <strong>Salvar configuração de IA</strong> (mais abaixo) e depois em <strong>Testar IA</strong>.</li>
+            </ol>
+            <div class="muted small">O computador busca as perguntas no servidor — sem túnel, porta aberta ou IP fixo. Desligado (ou sem responder em 3 minutos), a pergunta vai para o seu Telegram e fica no painel.</div>
+            <details class="agent-more">
+              <summary>Código do agente e outras formas de instalar</summary>
+              <div class="agent-key-row">Código do agente: <code id="ai-agent-key">—</code>
+                <button class="btn ghost sm" type="button" id="btn-agent-key-copy">Copiar</button>
+                <button class="btn ghost sm" type="button" id="btn-agent-key-new">Gerar outro código</button></div>
+              <div class="muted small">É o que o instalador pede. Ele só deixa o agente buscar as perguntas — não abre o resto do painel. Se você gerar outro, rode o comando de novo no computador.</div>
+              <div class="muted small" style="margin-top:6px">Windows ou à mão: baixe o <a id="ai-agent-file" target="_blank" rel="noopener" href="#">ml-sender-agent.js</a>, instale o Node.js e o Ollama e rode na mesma pasta:</div>
+              <div class="agent-cmd"><code id="ai-agent-manual">—</code><button class="btn ghost sm" type="button" id="btn-agent-manual-copy">Copiar</button></div>
+            </details>
+          </div>
         </div>
 
         <div id="ai-key-row" style="margin-top:10px">
@@ -1044,13 +1085,6 @@
           <button class="btn dark" id="btn-ai-test">🧪 Testar IA</button>
         </div>
         <div id="ai-test-result" style="margin-top:10px"></div>
-        <div id="ai-agent-box" class="hidden" style="margin-top:14px">
-          <div class="msg-vars">
-            <div><strong>Agente local</strong> <span id="ai-agent-status" class="muted small"></span></div>
-            <div class="muted small" style="margin-top:6px">O agente roda no seu computador e busca as perguntas aqui. Não precisa de túnel, porta aberta nem IP fixo. Se o PC estiver desligado (ou não responder em 3 minutos), a pergunta vai para o seu Telegram e fica no painel.</div>
-            <div class="muted small" style="margin-top:6px">Baixe o arquivo <code>ml-sender-agent.js</code>, preencha a chave secreta, instale o <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> e rode <code>node ml-sender-agent.js</code>.</div>
-          </div>
-        </div>
       </div>
 
       <!-- Web search for the listing assistant (v6.35) -->
@@ -1269,6 +1303,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6360"></script>
+<script src="app.js?v=6370"></script>
 </body>
 </html>
