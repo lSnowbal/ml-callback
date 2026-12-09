@@ -4856,8 +4856,8 @@
       }});
       // local AI: the question goes to the computer; the answer comes back here
       if (r.pending) {
-        const t0 = Date.now();
-        const wait = () => { if (resultEl) resultEl.innerHTML = `<span class="muted small">Pergunta enviada para o seu computador… ${Math.round((Date.now() - t0) / 1000)}s${r.online === false ? ' — o agente não está conectado: a pergunta espera até 10 minutos.' : ''}</span>`; };
+        const t0 = Date.now(), offline = r.online === false;
+        const wait = () => { if (resultEl) resultEl.innerHTML = `<span class="muted small">Pergunta enviada para o seu computador… ${Math.round((Date.now() - t0) / 1000)}s${offline ? ' — o agente não está conectado: a pergunta espera até 10 minutos.' : ''}</span>`; };
         wait();
         const job = r.job_id;
         r = null;
