@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6390">
+<link rel="stylesheet" href="style.css?v=6391">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -90,35 +90,35 @@
       </div>
       <div class="action-bar">
         <button class="btn green" id="btn-activate">▶ Ativar</button>
-        <button class="btn red" id="btn-pause">⏸ Pausar</button>
-        <button class="btn dark" id="btn-checknow">↻ Verificar Agora</button>
+        <button class="btn red" id="btn-pause" data-help="Ativar e Pausar ligam ou param o envio automático de mensagens e a confirmação das vendas. Pausado, as vendas novas continuam entrando na fila e recebem as mensagens quando você ativar. A IA das perguntas e conversas não para.">⏸ Pausar</button>
+        <button class="btn dark" id="btn-checknow" data-help="Procura agora, no Mercado Livre, vendas que não chegaram pelo aviso automático e coloca na fila. O sistema já faz essa conferência sozinho a cada 10 minutos.">↻ Verificar Agora</button>
       </div>
       <div class="action-bar secondary">
-        <button class="btn ghost" id="btn-zerar">Zerar Contadores</button>
-        <button class="btn warn" id="btn-clearqueue">Limpar Fila</button>
-        <button class="btn red-dim" id="btn-reset">Reset Total</button>
+        <button class="btn ghost" id="btn-zerar" data-help="Zera os números dos cartões abaixo. Não mexe em mensagens, fila nem pedidos.">Zerar Contadores</button>
+        <button class="btn warn" id="btn-clearqueue" data-help="Tira da fila as vendas que ainda esperam mensagens. Elas NÃO recebem as mensagens que faltam nem a confirmação automática.">Limpar Fila</button>
+        <button class="btn red-dim" id="btn-reset" data-help="Apaga contadores, fila, falhas e o log. Não mexe em credenciais, produtos, mensagens nem no histórico de pedidos.">Reset Total</button>
       </div>
       <div class="cards">
         <div class="card">
-          <div class="card-label">Pedidos Detectados</div>
+          <div class="card-label" data-help="Vendas pagas de anúncios habilitados no app, desde a última vez que os contadores foram zerados.">Pedidos Detectados</div>
           <div class="card-value blue" id="stat-orders">0</div>
         </div>
         <div class="card">
-          <div class="card-label">Mensagens Enviadas</div>
+          <div class="card-label" data-help="Mensagens automáticas entregues no chat das vendas, desde que os contadores foram zerados.">Mensagens Enviadas</div>
           <div class="card-value green" id="stat-messages">0</div>
         </div>
         <div class="card">
-          <div class="card-label">Vendas Confirmadas</div>
+          <div class="card-label" data-help="Vendas que o sistema marcou como entregues, com qualificação positiva ao comprador, depois da última mensagem.">Vendas Confirmadas</div>
           <div class="card-value orange" id="stat-confirmed">0</div>
         </div>
         <div class="card">
-          <div class="card-label">Na Fila</div>
+          <div class="card-label" data-help="Vendas com mensagens ainda por sair — inclui as que esperam o chat abrir. Veja na tela Fila.">Na Fila</div>
           <div class="card-value violet" id="stat-queue">0</div>
         </div>
       </div>
       <div class="block">
         <div class="block-head">
-          <h2>Log de Atividade</h2>
+          <h2 data-help="As últimas linhas do que o sistema fez. O registro completo, com os links para conferir no Mercado Livre, fica no menu Registro.">Log de Atividade</h2>
           <button class="btn ghost sm" id="btn-clearlog">Limpar</button>
         </div>
         <div class="log" id="log"></div>
@@ -128,11 +128,11 @@
     <section class="screen hidden" data-screen="produtos">
       <div class="screen-head">
         <h1>Produtos</h1>
-        <p class="muted">Gerencie seus anúncios do Mercado Livre</p>
+        <p class="muted" data-help="Em cada anúncio: o botão de liga/desliga ativa o envio automático (habilitado no app); a etiqueta mostra se está ativo no Mercado Livre; 📦 estoque; 🔑 chave fixa; ⏱ intervalo entre mensagens; ⚙ configurar; 🏷 preço do catálogo.">Gerencie seus anúncios do Mercado Livre</p>
       </div>
       <div class="toolbar">
         <input class="search" id="prod-search" placeholder="🔍 Buscar produto, ID…">
-        <select id="prod-filter">
+        <select id="prod-filter" data-help="Habilitados no app: com envio automático ligado. Ativos e pausados: a situação do anúncio no Mercado Livre. Estoque baixo: 5 ou menos. Catálogo: anúncios que disputam um catálogo.">
           <option value="all">Todos os produtos</option>
           <option value="enabled">Habilitados no app</option>
           <option value="disabled">Desabilitados no app</option>
@@ -142,7 +142,7 @@
           <option value="catalog">Catálogo (todos)</option>
           <option value="catalog_losing">Catálogo — perdendo o 1º lugar</option>
         </select>
-        <button class="btn ghost" id="btn-prod-csv-export">↓ CSV</button><button class="btn ghost" id="btn-prod-csv-import">↑ Importar CSV</button><input type="file" id="prod-csv-file" accept=".csv,text/csv" style="display:none"><button class="btn dark" id="btn-loadprods">↻ Carregar</button><button class="btn green" data-goto="criar">➕ Criar anúncio</button>
+        <button class="btn ghost" id="btn-prod-csv-export">↓ CSV</button><button class="btn ghost" id="btn-prod-csv-import" data-help="↓ CSV baixa uma planilha com os anúncios, as mensagens, a chave e o intervalo de cada um. ↑ Importar CSV aplica de volta o que você mudou nela.">↑ Importar CSV</button><input type="file" id="prod-csv-file" accept=".csv,text/csv" style="display:none"><button class="btn dark" id="btn-loadprods">↻ Carregar</button><button class="btn green" data-goto="criar">➕ Criar anúncio</button>
         <span class="muted small" id="prod-count"></span>
       </div>
       <div id="prod-cat-bar" class="prod-cat-bar hidden"></div>
@@ -154,11 +154,11 @@
         </label>
         <div class="bulk-actions">
           <button class="btn green sm" id="btn-bulk-enable" disabled>✓ Habilitar no app</button>
-          <button class="btn ghost sm" id="btn-bulk-disable" disabled>✗ Desabilitar</button>
+          <button class="btn ghost sm" id="btn-bulk-disable" disabled data-help="Habilitar e Desabilitar ligam ou desligam o envio automático nos anúncios marcados. Não mexem no anúncio no Mercado Livre.">✗ Desabilitar</button>
           <button class="btn dark sm" id="btn-bulk-active" disabled>▶ Ativar no ML</button>
-          <button class="btn warn sm" id="btn-bulk-pause" disabled>⏸ Pausar no ML</button>
-          <button class="btn dark sm" id="btn-bulk-stock" disabled>📦 Ajustar Estoque</button>
-          <button class="btn dark sm" id="btn-bulk-delay" disabled>⏱ Ajustar Delay</button>
+          <button class="btn warn sm" id="btn-bulk-pause" disabled data-help="Ativam ou pausam os anúncios marcados no próprio Mercado Livre: pausado, o anúncio some para os compradores.">⏸ Pausar no ML</button>
+          <button class="btn dark sm" id="btn-bulk-stock" disabled data-help="Muda a quantidade disponível, no Mercado Livre, dos anúncios marcados.">📦 Ajustar Estoque</button>
+          <button class="btn dark sm" id="btn-bulk-delay" disabled data-help="Muda o intervalo entre uma mensagem automática e a próxima nos anúncios marcados. O sistema sorteia um tempo entre o mínimo e o máximo; na prática, o menor passo é 1 minuto.">⏱ Ajustar Delay</button>
           <button class="btn ghost sm" id="btn-bulk-clear-prod" disabled>Limpar Seleção</button>
         </div>
       </div>
@@ -176,11 +176,12 @@
           <button class="an-seg-btn active" data-cat-tab="mine">Meus catálogos</button>
           <button class="an-seg-btn" data-cat-tab="search">Pesquisar catálogo</button>
         </div>
+        <span class="seg-help" data-help="Pesquisar catálogo mostra quem vende qualquer produto de catálogo do Mercado Livre, com preço e reputação, mesmo que você não venda esse produto."></span>
       </div>
       <div id="catm" class="cat-pane">
         <div class="toolbar">
           <input class="search" id="catm-search" placeholder="🔍 Buscar nos seus catálogos…">
-          <select id="catm-filter">
+          <select id="catm-filter" data-help="Perdendo o 1º lugar: outro vendedor está na frente. Ganhando: você é o 1º. Dividindo: você divide o 1º lugar. Fora da disputa: o anúncio está no catálogo mas não concorre agora (por exemplo, sem estoque ou sem alguma condição que o Mercado Livre exige).">
             <option value="all">Todos</option>
             <option value="competing">Perdendo o 1º lugar</option>
             <option value="winning">Ganhando</option>
@@ -211,7 +212,7 @@
       </div>
       <div class="block opt-bar">
         <div class="opt-bar-row">
-          <button class="btn green" id="btn-opt-run">🔍 Analisar a conta</button>
+          <button class="btn green" id="btn-opt-run" data-help="Lê os seus anúncios, vendas, visitas e reputação e sugere o que mudar para lucrar mais no mês. Nada muda sem o seu clique.">🔍 Analisar a conta</button>
           <span class="muted small" id="opt-when"></span>
         </div>
         <div id="opt-progress" class="opt-progress hidden"><div class="opt-progress-fill" id="opt-progress-fill"></div></div>
@@ -232,7 +233,7 @@
       <div class="msg-vars hidden" id="cr-restore" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"></div>
 
       <div class="block">
-        <div class="block-head"><h2>1. Ponto de partida</h2></div>
+        <div class="block-head"><h2 data-help="Copiar um anúncio aproveita categoria, ficha técnica, fotos, descrição e mensagens de um anúncio seu; de outro vendedor, só categoria, ficha técnica e título. Começar do zero: o Mercado Livre sugere a categoria pelo nome do produto.">1. Ponto de partida</h2></div>
         <div class="seg-row">
           <button class="btn ghost sm active" data-cr-start="copy">📄 Copiar um anúncio</button>
           <button class="btn ghost sm" data-cr-start="scratch">✨ Começar do zero</button>
@@ -261,7 +262,7 @@
       </div>
 
       <div class="block hidden cr-ai-block" id="cr-ai-block">
-        <div class="block-head"><h2>✨ Preencher com IA</h2><span class="muted small" id="cr-ai-prov"></span></div>
+        <div class="block-head"><h2 data-help="Procura o produto no catálogo do Mercado Livre, na página que você colar e na web, e preenche ficha técnica, título, descrição e fotos. Verde: veio de fonte oficial. Amarelo: a IA deduziu, confira.">✨ Preencher com IA</h2><span class="muted small" id="cr-ai-prov"></span></div>
         <p class="muted small">Procura o produto no catálogo do Mercado Livre, na página que você colar (site do fabricante, loja oficial) e na web, e preenche a ficha técnica, o título, a descrição e as fotos. Verde = veio de fonte oficial; amarelo = a IA deduziu, confira. Código de barras só entra se aparecer numa fonte. Cada campo também tem o seu ✨.</p>
         <div class="cr-ai-row">
           <input id="cr-ai-url" placeholder="🔗 Link da página do produto (opcional) — site do fabricante, loja oficial…" aria-label="Link da página do produto">
@@ -276,7 +277,7 @@
       <div class="block hidden" id="cr-form">
         <div class="block-head"><h2>2. Dados do anúncio</h2><span class="muted small" id="cr-draft-status"></span></div>
         <div class="form-grid">
-          <label>Título principal <span class="muted small" id="cr-title-count">0/60</span> <button class="cr-ai-one" type="button" id="btn-cr-ai-title1" title="Sugerir o título com IA">✨</button>
+          <label data-help="Até 60 caracteres. Comece pelo que o comprador digita na busca: produto, marca, modelo e a principal característica.">Título principal <span class="muted small" id="cr-title-count">0/60</span> <button class="cr-ai-one" type="button" id="btn-cr-ai-title1" title="Sugerir o título com IA">✨</button>
             <input id="cr-title" maxlength="60" placeholder="Produto + marca + modelo + principal característica">
           </label>
           <div class="cr-vars">
@@ -291,7 +292,7 @@
             <div id="cr-title-options" class="cr-title-opts"></div>
           </div>
 
-          <div class="cr-sub">Formato e preço — marque um ou os dois</div>
+          <div class="cr-sub" data-help="Clássico: tarifa menor. Premium: tarifa maior, com parcelamento sem juros para o comprador e mais destaque. Marcando os dois, saem dois anúncios, cada um com o seu preço. Ao lado de cada preço aparecem a tarifa, o frete e quanto sobra para você.">Formato e preço — marque um ou os dois</div>
           <div class="cr-formats">
             <div class="cr-format" id="cr-fmt-row-classic">
               <label class="cr-fmt-check"><input type="checkbox" id="cr-fmt-classic" checked> <span><strong>Clássico</strong><span class="muted small cr-fmt-desc">tarifa menor</span></span></label>
@@ -310,14 +311,14 @@
           <div id="cr-price-hint" class="small cr-price-hint"></div>
           <div id="cr-batch-count" class="small cr-batch-count"></div>
           <div class="cr-row3">
-            <label>Estoque (em cada anúncio)<input id="cr-qty" type="number" min="1" value="1"></label>
-            <label>Condição<select id="cr-condition"></select></label>
-            <label>Entrega<select id="cr-shipping"></select></label>
+            <label data-help="Quantidade à venda em cada anúncio criado — se marcar Clássico e Premium, cada um recebe essa quantidade.">Estoque (em cada anúncio)<input id="cr-qty" type="number" min="1" value="1"></label>
+            <label data-help="O estado do produto: novo, usado, ou não especificado (comum em produto digital).">Condição<select id="cr-condition"></select></label>
+            <label data-help="Como o produto chega. Mercado Envios: etiqueta e frete do Mercado Livre, com as medidas do pacote. Sem envio pelo ML: para produto digital ou entrega combinada. As opções dependem da sua conta e da categoria.">Entrega<select id="cr-shipping"></select></label>
           </div>
           <div id="cr-ship-me2" class="cr-ship hidden">
-            <label class="cr-check"><input type="checkbox" id="cr-free-ship"> <span>Frete grátis para o comprador <span class="muted small">(você paga o frete)</span></span></label>
+            <label class="cr-check"><input type="checkbox" id="cr-free-ship"> <span data-help="Você paga o frete do comprador. No Mercado Envios, a partir de R$ 79 o frete grátis é obrigatório; abaixo disso, é opcional. O frete estimado aparece ao lado do preço e sai do que você recebe.">Frete grátis para o comprador <span class="muted small">(você paga o frete)</span></span></label>
             <div class="muted small" id="cr-free-note"></div>
-            <div class="cr-sub" style="margin-top:10px">Medidas do pacote <span class="muted small" id="cr-pkg-note"></span></div>
+            <div class="cr-sub" style="margin-top:10px" data-help="Tamanho e peso da embalagem já fechada. O Mercado Livre usa para calcular o frete.">Medidas do pacote <span class="muted small" id="cr-pkg-note"></span></div>
             <div class="cr-pkg-grid">
               <label>Altura (cm)<input id="cr-pkg-h" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
               <label>Largura (cm)<input id="cr-pkg-w" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
@@ -326,7 +327,7 @@
             </div>
           </div>
           <div class="cr-row3">
-            <label>Garantia
+            <label data-help="O tipo e o tempo de garantia que aparecem no anúncio e no recibo.">Garantia
               <select id="cr-warranty-type">
                 <option value="">— não informar —</option>
                 <option value="Sem garantia">Sem garantia</option>
@@ -340,7 +341,7 @@
       </div>
 
       <div class="block hidden" id="cr-photos-block">
-        <div class="block-head"><h2>3. Fotos</h2><span class="muted small"><span id="cr-photo-count">0 foto(s)</span> · <span id="cr-photo-max">até 10 fotos</span></span></div>
+        <div class="block-head"><h2 data-help="A primeira foto é a capa — fundo branco rende mais. Até 10 fotos, reduzidas no seu navegador antes de enviar. Buscar fotos do produto mostra fotos da web, que você só usa depois de confirmar que pode.">3. Fotos</h2><span class="muted small"><span id="cr-photo-count">0 foto(s)</span> · <span id="cr-photo-max">até 10 fotos</span></span></div>
         <p class="muted small">A primeira é a capa (fundo branco rende mais). As fotos são reduzidas no seu navegador antes de enviar.</p>
         <div id="cr-photos" class="cr-photos"></div>
         <div class="toolbar" style="margin-top:10px">
@@ -353,7 +354,7 @@
       </div>
 
       <div class="block hidden" id="cr-attrs-block">
-        <div class="block-head"><h2>4. Ficha técnica</h2><button class="btn ghost sm" id="btn-cr-ai-attrs" type="button">✨ Preencher a ficha com IA</button></div>
+        <div class="block-head"><h2 data-help="As características que o Mercado Livre pede para a categoria. As obrigatórias aparecem primeiro; as outras ajudam o anúncio a aparecer nos filtros de busca.">4. Ficha técnica</h2><button class="btn ghost sm" id="btn-cr-ai-attrs" type="button">✨ Preencher a ficha com IA</button></div>
         <div id="cr-attrs-status" class="small cr-attrs-status"></div>
         <div id="cr-gtin-note" class="muted small hidden" style="margin-bottom:8px">Sem código de barras (comum em software/chave digital)? Deixe o GTIN vazio e escolha o motivo em "Motivo de GTIN vazio".</div>
         <div id="cr-attrs-required" class="cr-attrs"></div>
@@ -364,13 +365,13 @@
       </div>
 
       <div class="block hidden" id="cr-desc-block">
-        <div class="block-head"><h2>5. Descrição</h2><button class="btn ghost sm" id="btn-cr-ai-desc">✨ Escrever com IA</button></div>
+        <div class="block-head"><h2 data-help="Texto simples, sem links, telefone ou e-mail — o Mercado Livre recusa. A IA pode escrever a partir da ficha técnica e do que você pedir para destacar.">5. Descrição</h2><button class="btn ghost sm" id="btn-cr-ai-desc">✨ Escrever com IA</button></div>
         <textarea id="cr-desc" rows="10" style="width:100%" placeholder="Texto simples. Sem links, telefone ou e-mail (o Mercado Livre recusa)."></textarea>
         <input id="cr-ai-notes" placeholder="Opcional: o que a IA deve destacar (ex: entrega imediata pelo chat, licença de 1 ano)" style="width:100%;margin-top:8px">
       </div>
 
       <div class="block hidden" id="cr-sender-block">
-        <div class="block-head"><h2>6. Envio automático (opcional)</h2></div>
+        <div class="block-head"><h2 data-help="Já deixa as mensagens automáticas ligadas neste anúncio: elas saem a cada venda, no chat do pedido, com o intervalo escolhido.">6. Envio automático (opcional)</h2></div>
         <label class="switch-row"><input type="checkbox" id="cr-sender-on"><span><strong>Ligar o envio automático neste anúncio</strong> — as mensagens abaixo saem a cada venda</span></label>
         <div id="cr-sender-fields" class="cr-sender dim">
           <select id="cr-sender-tpl" style="margin:10px 0"></select>
@@ -382,8 +383,8 @@
           </div>
           <div class="muted small" style="margin-top:6px">Variáveis: <code>{nome}</code> <code>{primeiro_nome}</code> <code>{key}</code> <code>{pedido}</code> <code>{produto}</code></div>
           <div class="cr-row3" style="margin-top:10px">
-            <label>Chave/serial (para {key})<input id="cr-key" placeholder="Opcional"></label>
-            <label>Intervalo mín. (s)<input id="cr-delay-min" type="number" min="0" value="30"></label>
+            <label data-help="A chave que entra no lugar de {key} nas mensagens — a mesma em toda venda. Para uma chave diferente por venda, use depois a tela Chaves (modo Estoque).">Chave/serial (para {key})<input id="cr-key" placeholder="Opcional"></label>
+            <label data-help="Tempo entre uma mensagem e a próxima da mesma venda, sorteado entre o mínimo e o máximo. Na prática, o menor passo é 1 minuto.">Intervalo mín. (s)<input id="cr-delay-min" type="number" min="0" value="30"></label>
             <label>Intervalo máx. (s)<input id="cr-delay-max" type="number" min="0" value="90"></label>
           </div>
           <div class="muted small" id="cr-key-note"></div>
@@ -391,7 +392,7 @@
       </div>
 
       <div class="block hidden" id="cr-publish-block">
-        <div class="block-head"><h2>7. Revisar e publicar</h2></div>
+        <div class="block-head"><h2 data-help="Validar pergunta ao Mercado Livre se está tudo certo, sem criar nada. Publicar pausado cria o anúncio desligado para você revisar antes de ativar. Publicar agora já deixa à venda.">7. Revisar e publicar</h2></div>
         <p class="muted small">Cada linha é um anúncio que será criado — desmarque o que não quiser. "Validar" pergunta ao Mercado Livre se está tudo certo, sem criar nada. "Publicar pausado" cria desligado para você revisar no ML antes de ativar.</p>
         <div id="cr-batch" class="cr-batch"></div>
         <div id="cr-result" style="margin:10px 0"></div>
@@ -407,11 +408,11 @@
     <section class="screen hidden" data-screen="mensagens">
       <div class="screen-head">
         <h1>Mensagens</h1>
-        <p class="muted">Configure mensagens em vários produtos ao mesmo tempo</p>
+        <p class="muted" data-help="Cada anúncio pode ter até 4 mensagens automáticas, enviadas em sequência após a venda. Marque os anúncios e use Editar Mensagens, ou aplique um template salvo. Variáveis: {nome}, {primeiro_nome}, {key}, {pedido}, {produto}.">Configure mensagens em vários produtos ao mesmo tempo</p>
       </div>
       <div class="toolbar">
         <input class="search" id="msg-search" placeholder="🔍 Buscar produto, anúncio…">
-        <select id="msg-filter">
+        <select id="msg-filter" data-help="Apenas habilitados: anúncios com envio automático ligado. Com ou sem mensagens: anúncios que já têm, ou ainda não têm, a sequência escrita.">
           <option value="all">Todos os produtos</option>
           <option value="enabled">Apenas habilitados</option>
           <option value="with-msg">Com mensagens</option>
@@ -436,7 +437,7 @@
       <div class="msg-prod-list scroll-list" id="msg-prod-list"></div>
 
       <details class="templates-section">
-        <summary>📑 Biblioteca de Templates <span class="muted small" id="tpl-counter"></span></summary>
+        <summary>📑 Biblioteca de Templates <span class="muted small" id="tpl-counter"></span><span data-help="Sequências de mensagens salvas para reaproveitar: marque os anúncios e use Aplicar Template."></span></summary>
         <div class="templates-content">
           <div class="toolbar" style="margin-top:14px">
             <input class="search" id="tpl-name" placeholder="Nome do novo template (ex: Sequência padrão)">
@@ -454,7 +455,7 @@
       </div>
       <div class="toolbar">
         <input class="search" id="ord-search" placeholder="🔍 Buscar comprador, ID…">
-        <select id="ord-filter">
+        <select id="ord-filter" data-help="Aguardando: nenhuma mensagem saiu ainda. Enviando: parte das mensagens já saiu. Concluídos: venda confirmada. Pulados: não recebeu envio automático — por exemplo, você já tinha conversado com o comprador, o anúncio estava sem mensagens ou houve reclamação.">
           <option value="all">Todos</option>
           <option value="pending">Aguardando</option>
           <option value="sending">Enviando</option>
@@ -490,7 +491,7 @@
       </div>
       <div class="table-wrap">
         <table class="table" id="queue-table">
-          <thead><tr><th>Pedido</th><th>Comprador</th><th>Mensagens</th><th>Status</th><th>Próximo envio</th><th>Ações</th></tr></thead>
+          <thead><tr><th>Pedido</th><th>Comprador</th><th>Mensagens</th><th>Status</th><th data-help="Quando sai a próxima mensagem daquela venda. Aguardando chat: o Mercado Livre ainda não deixa o vendedor escrever primeiro; a mensagem sai quando o comprador escrever ou o chat abrir, e o sistema confere sozinho.">Próximo envio</th><th>Ações</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -506,7 +507,7 @@
         <span class="muted small" id="inbox-count"></span>
       </div>
       <div class="block q-block" id="q-block">
-        <div class="block-head"><h2>❓ Perguntas dos anúncios sem resposta</h2><button class="btn ghost sm" id="btn-q-load">↻ Atualizar</button></div>
+        <div class="block-head"><h2 data-help="Perguntas públicas feitas nos seus anúncios que ainda não têm resposta, com a sugestão da IA quando houver. A resposta é publicada no anúncio, visível para todos.">❓ Perguntas dos anúncios sem resposta</h2><button class="btn ghost sm" id="btn-q-load">↻ Atualizar</button></div>
         <div id="q-list" class="q-list"><div class="muted small">Carregando…</div></div>
       </div>
       <div id="inbox-suggestions-bar"></div>
@@ -521,7 +522,7 @@
     <section class="screen hidden" data-screen="falhas">
       <div class="screen-head">
         <h1>Falhas</h1>
-        <p class="muted">Mensagens que não foram entregues</p>
+        <p class="muted" data-help="Mensagens automáticas que o Mercado Livre recusou ou que deram erro, com o motivo. Limpar Tudo só apaga a lista; para mandar de novo, use Reprocessar no Modo Teste.">Mensagens que não foram entregues</p>
       </div>
       <div class="toolbar">
         <button class="btn dark" id="btn-loadfail">↻ Atualizar</button>
@@ -560,7 +561,7 @@
         <div class="an-filter-row">
           <select id="an-region" aria-label="Região"></select>
           <select id="an-uf" aria-label="Estado"></select>
-          <label class="an-check"><input type="checkbox" id="an-compare" checked> Comparar com o período anterior</label>
+          <label class="an-check"><input type="checkbox" id="an-compare" checked> <span data-help="Mostra quanto cada número subiu ou caiu em relação ao período de mesmo tamanho logo antes.">Comparar com o período anterior</span></label>
           <div class="an-actions">
             <button class="btn dark sm" id="btn-an-run" title="Busca de novo no Mercado Livre">↻ Atualizar</button>
             <button class="btn ghost sm" id="btn-an-csv" title="Pedidos do período (com o filtro aplicado)">⬇ CSV</button>
@@ -572,7 +573,7 @@
           <select id="an-pay" aria-label="Forma de pagamento"></select>
         </div>
         <div class="an-rules" role="group" aria-label="O que tirar do faturamento">
-          <span class="an-rules-label">No faturamento, tirar:</span>
+          <span class="an-rules-label" data-help="Escolha quais vendas não entram no faturamento. Cancelados e não pagos nunca entram.">No faturamento, tirar:</span>
           <label class="an-chip"><input type="checkbox" data-an-rule="refund"> Devolvidos ou estornados</label>
           <label class="an-chip"><input type="checkbox" data-an-rule="claim"> Reclamação aberta ou perdida</label>
           <label class="an-chip"><input type="checkbox" data-an-rule="chargeback"> Contestação no cartão</label>
@@ -665,7 +666,7 @@
 
       <div class="block">
         <div class="block-head">
-          <h2>Conversão por Anúncio</h2>
+          <h2 data-help="Visitas ao anúncio comparadas com as vendas. Muita visita e pouca venda costuma indicar problema de preço, fotos ou descrição.">Conversão por Anúncio</h2>
           <div style="display:flex;gap:8px;align-items:center">
             <select id="conv-days" style="min-width:140px">
               <option value="7">Últimos 7 dias</option>
@@ -702,7 +703,7 @@
       <div class="block">
         <div class="block-head"><h2>Como este anúncio entrega a chave</h2></div>
         <div class="form-grid" style="margin-top:10px">
-          <label class="muted small">Modo
+          <label class="muted small" data-help="Chave fixa: a mesma chave em toda venda. Rotativa: usa uma chave por vez e passa sozinha para a próxima depois de X dias ou X vendas. Estoque: uma chave diferente por venda; quando acaba, o anúncio é pausado.">Modo
             <select id="keys-mode" style="display:block;width:100%;margin-top:4px">
               <option value="fixed">Chave fixa — sempre a mesma</option>
               <option value="rotate">Rotativa — uma chave vale por período/uso e troca sozinha</option>
@@ -712,13 +713,13 @@
           <label class="muted small" id="keys-fixed-row">Chave fixa
             <input type="text" id="keys-fixed" placeholder="XXXXX-XXXXX-XXXXX" style="display:block;width:100%;margin-top:4px">
           </label>
-          <label class="muted small hidden" id="keys-days-row">Trocar após (dias) — 0 = não usar
+          <label class="muted small hidden" id="keys-days-row" data-help="No modo Rotativa: por quantos dias cada chave é usada antes de passar para a próxima. 0 = não usar esse limite.">Trocar após (dias) — 0 = não usar
             <input type="number" id="keys-days" min="0" value="0" style="display:block;width:100%;margin-top:4px">
           </label>
-          <label class="muted small hidden" id="keys-uses-row">Trocar após (vendas) — 0 = não usar
+          <label class="muted small hidden" id="keys-uses-row" data-help="No modo Rotativa: quantas vendas cada chave atende antes de passar para a próxima. 0 = não usar esse limite.">Trocar após (vendas) — 0 = não usar
             <input type="number" id="keys-uses" min="0" value="0" style="display:block;width:100%;margin-top:4px">
           </label>
-          <label class="muted small">Avisar quando restarem
+          <label class="muted small" data-help="Quando sobrarem essa quantidade de chaves (ou menos), você recebe o aviso no Telegram.">Avisar quando restarem
             <input type="number" id="keys-low" min="0" value="3" style="display:block;width:100%;margin-top:4px">
           </label>
         </div>
@@ -733,7 +734,7 @@
         </label>
         <div class="toolbar" style="margin-top:8px">
           <button class="btn green" id="btn-keys-add">+ Adicionar ao estoque</button>
-          <button class="btn ghost" id="btn-keys-clean">🧹 Limpar chaves usadas</button>
+          <button class="btn ghost" id="btn-keys-clean" data-help="Apaga do histórico as chaves que já foram entregues. As disponíveis continuam no estoque.">🧹 Limpar chaves usadas</button>
         </div>
         <div id="keys-stats" class="info-grid" style="margin-top:12px"></div>
         <div id="keys-list" class="scroll-list" style="margin-top:10px"></div>
@@ -764,9 +765,9 @@
         </div>
         <div id="clonel-list" class="clonel-list"></div>
         <div class="clonel-opts">
-          <label>Conta destino<select id="clonel-target"></select></label>
-          <label>Criar como<select id="clonel-mode"><option value="paused">Pausado (recomendado)</option><option value="active">Ativo</option></select></label>
-          <label>Garantia nos anúncios de catálogo<select id="clonel-warranty">
+          <label data-help="Em qual das suas contas o anúncio novo será criado.">Conta destino<select id="clonel-target"></select></label>
+          <label data-help="Pausado deixa o anúncio desligado para você revisar antes de vender (recomendado). Ativo já fica à venda.">Criar como<select id="clonel-mode"><option value="paused">Pausado (recomendado)</option><option value="active">Ativo</option></select></label>
+          <label data-help="A garantia informada nos anúncios criados a partir de um catálogo, que não trazem a garantia do vendedor.">Garantia nos anúncios de catálogo<select id="clonel-warranty">
             <option value="seller">Garantia do vendedor — 90 dias</option>
             <option value="factory">Garantia de fábrica — 12 meses</option>
             <option value="none">Sem garantia</option>
@@ -783,7 +784,7 @@
           <div class="muted small">⚠ <strong>Atenção:</strong> o Mercado Livre pode penalizar anúncios duplicados ou vincular contas que vendem catálogo idêntico. Use com contas legítimas e revise/edite os anúncios clonados antes de ativar.</div>
         </div>
         <div style="margin-top:12px">
-          <label class="muted small">Conta destino
+          <label class="muted small" data-help="A conta salva que vai receber as cópias. Os anúncios saem da conta ativa.">Conta destino
             <select id="clone-target" style="display:block;width:100%;margin-top:4px"></select>
           </label>
         </div>
@@ -811,7 +812,7 @@
         <div class="block-head"><h2>1. Selecione produto(s)</h2></div>
         <div class="toolbar">
           <input class="search" id="bc-search" placeholder="🔍 Buscar produto…">
-          <select id="bc-days">
+          <select id="bc-days" data-help="Busca quem comprou os produtos marcados dentro desse período.">
             <option value="7">Últimos 7 dias</option>
             <option value="15">Últimos 15 dias</option>
             <option value="30" selected>Últimos 30 dias</option>
@@ -843,7 +844,7 @@
             <span class="muted small" id="bc-charcount">0 / 350</span>
           </label>
           <div style="display:flex;gap:8px;align-items:end">
-            <label style="flex:1">Intervalo mínimo (s)<input type="number" id="bc-delay-min" value="60" min="60"></label>
+            <label style="flex:1" data-help="Tempo entre uma mensagem e a próxima, sorteado entre o mínimo e o máximo — pelo menos 1 minuto, para não parecer spam.">Intervalo mínimo (s)<input type="number" id="bc-delay-min" value="60" min="60"></label>
             <label style="flex:1">Intervalo máximo (s)<input type="number" id="bc-delay-max" value="120" min="60"></label>
           </div>
           <div class="msg-vars">
@@ -869,7 +870,7 @@
       </div>
       <div class="block">
         <div class="form-grid">
-          <label>ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
+          <label data-help="A mensagem vai de verdade para o comprador desse pedido, no chat da venda, e fica no Registro.">ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
           <label>Mensagem<textarea id="test-text" placeholder="Texto da mensagem (350 caracteres max)" maxlength="350"></textarea></label>
           <button class="btn green" id="btn-testsend">📨 Enviar Mensagem de Teste</button>
         </div>
@@ -918,7 +919,7 @@
             <option value="items">Anúncios criados e alterados</option>
             <option value="broadcast">Broadcast</option>
           </select>
-          <select id="act-who" aria-label="Quem fez">
+          <select id="act-who" aria-label="Quem fez" data-help="A IA: o que ela escreveu, inclusive as sugestões que você aprovou. Automático: o que o sistema fez pelas regras (mensagens, recibos, confirmações, preços). Você: o que você fez no painel ou no Telegram.">
             <option value="">Quem: todos</option>
             <option value="ia">A IA</option>
             <option value="auto">Automático</option>
@@ -954,15 +955,18 @@
     </section>
 
     <section class="screen hidden" data-screen="config">
-      <div class="screen-head">
-        <h1>Configurações</h1>
-        <p class="muted">Credenciais, contas, preferências e ferramentas. Clique no título de uma seção para abrir ou fechar.</p>
+      <div class="screen-head screen-head-tools">
+        <div>
+          <h1>Configurações</h1>
+          <p class="muted">Credenciais, contas, preferências e ferramentas. Clique no título de uma seção para abrir ou fechar — ou no símbolo à direita para abrir ou fechar todas. Passe o mouse (ou toque) no <span class="help-legend" aria-hidden="true">?</span> para ver para que serve cada opção.</p>
+        </div>
+        <button type="button" class="icon-btn cfg-all" id="cfg-all" aria-label="Abrir ou fechar todas as seções" title="Abrir ou fechar todas as seções"></button>
       </div>
 
       <!-- Multi-account selector -->
       <div class="block" id="accounts-block">
         <div class="block-head">
-          <h2>Contas do Mercado Livre</h2>
+          <h2 data-help="As contas do Mercado Livre ligadas ao sistema. A conta ativa é a que o painel e o envio automático usam agora; cada conta tem seus próprios produtos, mensagens, fila e estatísticas. Para trocar, use Usar esta conta.">Contas do Mercado Livre</h2>
           <button class="btn green sm" id="btn-add-account">+ Adicionar outra conta</button>
         </div>
         <p class="muted small">A conta ativa é a que o painel e o envio automático usam agora. Cada conta tem seus próprios produtos, mensagens, fila e estatísticas — troque quando quiser.</p>
@@ -972,7 +976,7 @@
 
       <!-- Telegram -->
       <div class="block">
-        <div class="block-head"><h2>Alertas no Telegram</h2></div>
+        <div class="block-head"><h2 data-help="Liga o sistema a um bot seu no Telegram para receber avisos no celular — perguntas para responder, falhas, resumo do dia — sem abrir o painel. É gratuito.">Alertas no Telegram</h2></div>
         <p class="muted small">Receba avisos no celular quando algo acontecer, sem precisar abrir o painel. Gratuito.</p>
         <ol class="muted small" style="margin:10px 0 0 18px;line-height:1.7">
           <li>No Telegram, abra <strong>@BotFather</strong> e envie <code>/newbot</code>. Dê um nome e copie o token.</li>
@@ -981,7 +985,7 @@
           <li>Clique em <strong>Conectar</strong> — o sistema descobre o resto sozinho.</li>
         </ol>
         <div style="margin-top:12px">
-          <label class="muted small">Token do bot
+          <label class="muted small" data-help="O código que o @BotFather mostra quando você cria o bot (parece 123456789:AA…). Fica guardado só no seu servidor e não vai no backup.">Token do bot
             <input type="password" id="tg-token" placeholder="123456789:AA..." style="display:block;width:100%;margin-top:4px">
           </label>
           <div class="muted small" id="tg-status" style="margin-top:6px"></div>
@@ -994,7 +998,7 @@
         <div class="ai-row tg-twoway-row">
           <label class="switch-row">
             <input type="checkbox" id="tg-twoway">
-            <span><strong>Responder pelo Telegram (mão dupla)</strong> — perguntas e mensagens que a IA não resolveu chegam com botões; você <em>responde a mensagem</em> no Telegram e o sistema envia no Mercado Livre. Também recebe recibos e alertas de catálogo com botões.</span>
+            <span><strong data-help="Com isto ligado, você responde pelo próprio Telegram: responda a mensagem do bot (arraste para o lado) e o texto vai para o comprador no Mercado Livre. Os botões aprovam a sugestão da IA, mandam recibo e aplicam o preço do catálogo.">Responder pelo Telegram (mão dupla)</strong> — perguntas e mensagens que a IA não resolveu chegam com botões; você <em>responde a mensagem</em> no Telegram e o sistema envia no Mercado Livre. Também recebe recibos e alertas de catálogo com botões.</span>
           </label>
           <div class="muted small" id="tg-twoway-status"></div>
           <div class="muted small" style="margin-top:6px">Comandos do bot: <code>/status</code> · <code>/catalogo</code> · <code>/recibo NÚMERO</code> · <code>/pausar</code> · <code>/ativar</code> · <code>/ajuda</code></div>
@@ -1007,7 +1011,7 @@
       <!-- Quick replies -->
       <div class="block">
         <div class="block-head">
-          <h2>Respostas Rápidas</h2>
+          <h2 data-help="Textos prontos que viram botões no chat da tela Conversas. Um clique coloca o texto na resposta e você ainda pode mudar antes de enviar. Não usa IA.">Respostas Rápidas</h2>
           <button class="btn green sm" id="btn-qr-add">+ Adicionar</button>
         </div>
         <p class="muted small">Botões de resposta pronta que aparecem no chat das Conversas. Um clique preenche a mensagem — sem IA e sem custo.</p>
@@ -1017,36 +1021,36 @@
 
       <!-- AI assistant config -->
       <div class="block" id="ai-block">
-        <div class="block-head"><h2>Assistente de IA (respostas a compradores)</h2></div>
+        <div class="block-head"><h2 data-help="A IA lê o que os compradores escrevem, responde sozinha o que é simples e está na sua base de conhecimento, e transforma o resto em sugestão para você aprovar. Também escreve títulos e descrições no Criar Anúncio.">Assistente de IA (respostas a compradores)</h2></div>
         <p class="muted small">A IA lê perguntas dos compradores e responde as simples automaticamente, ou sugere uma resposta para você aprovar. Funciona com IA gratuita (Cloudflare Workers AI ou IA local no seu PC) ou com serviços pagos por uso. A mesma IA pode escrever títulos e descrições na tela Criar Anúncio.</p>
 
         <div class="ai-row" style="margin-top:12px">
           <label class="switch-row">
             <input type="checkbox" id="ai-enabled">
-            <span><strong>Ativar assistente de IA</strong> — processa perguntas dos compradores</span>
+            <span><strong data-help="Liga a IA. Desligada, nada é respondido por ela: as mensagens e as perguntas vão para você, em Conversas e no Telegram.">Ativar assistente de IA</strong> — processa perguntas dos compradores</span>
           </label>
         </div>
         <div class="ai-row">
           <label class="switch-row">
             <input type="checkbox" id="ai-autoreply">
-            <span><strong>Resposta automática no chat</strong> — IA responde sozinha mensagens simples e seguras dos compradores (as demais viram sugestão)</span>
+            <span><strong data-help="Nas conversas das vendas, a IA envia sozinha as respostas que considera seguras. Desligado, ela só sugere e você aprova no painel ou no Telegram.">Resposta automática no chat</strong> — IA responde sozinha mensagens simples e seguras dos compradores (as demais viram sugestão)</span>
           </label>
         </div>
         <div class="ai-row">
           <label class="switch-row">
             <input type="checkbox" id="ai-q-enabled">
-            <span><strong>Perguntas dos anúncios (antes da compra)</strong> — a IA também lê as perguntas feitas nos seus anúncios, com o título, a descrição e a garantia do anúncio</span>
+            <span><strong data-help="A IA também cuida das perguntas públicas feitas nos seus anúncios antes da compra, usando o título, a ficha técnica, a descrição e a garantia do anúncio.">Perguntas dos anúncios (antes da compra)</strong> — a IA também lê as perguntas feitas nos seus anúncios, com o título, a descrição e a garantia do anúncio</span>
           </label>
         </div>
         <div class="ai-row">
           <label class="switch-row">
             <input type="checkbox" id="ai-q-auto">
-            <span><strong>Publicar sozinha as respostas seguras</strong> — o que não estiver na sua base vai para o Telegram com a sugestão, para você aprovar ou responder</span>
+            <span><strong data-help="As respostas seguras às perguntas dos anúncios são publicadas sem você. As outras chegam no Telegram com a sugestão, para você aprovar ou responder.">Publicar sozinha as respostas seguras</strong> — o que não estiver na sua base vai para o Telegram com a sugestão, para você aprovar ou responder</span>
           </label>
         </div>
 
         <div style="margin-top:14px">
-          <label class="muted small">Provedor de IA
+          <label class="muted small" data-help="Onde a IA roda. Cloudflare Workers AI: grátis, na própria Cloudflare. IA local no seu computador: grátis, usa o Ollama do seu Mac ou PC, que precisa estar ligado. OpenAI, Anthropic e compatíveis: pagos por uso, com chave de API.">Provedor de IA
             <select id="ai-provider" style="display:block;width:100%;margin-top:4px">
               <option value="workers_ai">Cloudflare Workers AI — roda na Cloudflare, sem chave externa</option>
               <option value="openai_compat">Compatível com OpenAI — IA local (Ollama/LM Studio), DeepSeek, Qwen, Kimi, GLM, Groq</option>
@@ -1059,20 +1063,20 @@
         </div>
 
         <div id="ai-preset-row" style="margin-top:10px" class="hidden">
-          <label class="muted small">Preset rápido
+          <label class="muted small" data-help="Preenche a URL e o modelo de serviços conhecidos compatíveis com a OpenAI. Depois é só colar a chave.">Preset rápido
             <select id="ai-preset" style="display:block;width:100%;margin-top:4px"></select>
           </label>
         </div>
 
         <div id="ai-baseurl-row" style="margin-top:10px" class="hidden">
-          <label class="muted small">URL base do provedor
+          <label class="muted small" data-help="Endereço do serviço compatível com a OpenAI, terminando em /v1. Para uma IA local por túnel, use o endereço público do túnel.">URL base do provedor
             <input type="text" id="ai-baseurl" placeholder="https://seu-tunel.trycloudflare.com/v1" style="display:block;width:100%;margin-top:4px">
           </label>
           <div class="muted small" style="margin-top:4px">Para IA local, use o endereço público do túnel — o Worker roda na nuvem e não enxerga <code>localhost</code>.</div>
         </div>
 
         <div style="margin-top:10px">
-          <label class="muted small">Modelo
+          <label class="muted small" data-help="Nome do modelo que vai responder. Com a IA no seu computador, clique num dos modelos que ele já tem ou digite outro nome; se o computador não tiver, aparece um botão para baixar.">Modelo
             <input type="text" id="ai-model" list="ai-model-list" placeholder="@cf/meta/llama-3.1-8b-instruct" style="display:block;width:100%;margin-top:4px">
           </label>
           <datalist id="ai-model-list"></datalist>
@@ -1083,7 +1087,7 @@
 
         <div id="ai-agent-box" class="hidden" style="margin-top:14px">
           <div class="agent-box">
-            <div class="agent-head"><strong>IA no seu computador</strong> <span id="ai-agent-status" class="muted small"></span></div>
+            <div class="agent-head"><strong data-help="Um programa (o agente) no seu Mac ou PC busca as perguntas no servidor, responde com o Ollama e devolve a resposta. Não precisa de túnel nem de porta aberta. Com o computador desligado, ou sem resposta em 3 minutos, a pergunta vai para o Telegram.">IA no seu computador</strong> <span id="ai-agent-status" class="muted small"></span></div>
             <div id="ai-agent-computers" class="agent-computers"></div>
             <details class="agent-sec" id="agent-sec-mac">
               <summary>🍎 Instalar no Mac</summary>
@@ -1107,7 +1111,7 @@
             </details>
             <details class="agent-sec" id="agent-sec-more">
               <summary>Código do agente e desinstalar</summary>
-              <div class="agent-key-row">Código do agente: <code id="ai-agent-key">—</code>
+              <div class="agent-key-row"><span data-help="Senha que só deixa o computador buscar e responder perguntas — ela não abre o painel. Se gerar outro código, rode o comando de instalação de novo no computador.">Código do agente:</span> <code id="ai-agent-key">—</code>
                 <button class="btn ghost sm" type="button" id="btn-agent-key-copy">Copiar</button>
                 <button class="btn ghost sm" type="button" id="btn-agent-key-new">Gerar outro código</button></div>
               <div class="muted small">Ele só deixa o computador buscar as perguntas — não abre o painel. Se gerar outro, rode o comando de instalação de novo.</div>
@@ -1123,21 +1127,21 @@
         </div>
 
         <div id="ai-key-row" style="margin-top:10px">
-          <label class="muted small">Chave de API
+          <label class="muted small" data-help="Chave do serviço pago (OpenAI, Anthropic e outros). Deixe em branco para manter a que já está salva. Ela não vai no backup.">Chave de API
             <input type="password" id="ai-key" placeholder="deixe em branco para manter a atual" style="display:block;width:100%;margin-top:4px">
           </label>
           <div class="muted small" id="ai-key-status" style="margin-top:4px"></div>
         </div>
 
         <div style="margin-top:14px">
-          <label class="muted small">Regras para a IA (o que ela pode/não pode fazer)</label>
+          <label class="muted small" data-help="Instruções que a IA sempre segue, nas conversas e nas perguntas. Ex.: nunca prometer reembolso, prazo de envio, o que fazer em caso de reclamação.">Regras para a IA (o que ela pode/não pode fazer)</label>
           <textarea id="ai-rules" rows="4" style="width:100%;margin-top:4px"
             placeholder="Ex: Nunca prometa reembolso. O envio é imediato pelo chat após a compra. Se for reclamação ou defeito, não responda — apenas sinalize para o vendedor."></textarea>
         </div>
 
         <div style="margin-top:14px">
           <div class="block-head">
-            <label class="muted small">Base de conhecimento (perguntas frequentes)</label>
+            <label class="muted small" data-help="Perguntas frequentes com a resposta oficial da loja. A IA só responde sozinha o que está coberto aqui ou nos dados do anúncio; o resto vira sugestão para você.">Base de conhecimento (perguntas frequentes)</label>
             <button class="btn green sm" id="btn-ai-addfaq">+ Adicionar</button>
           </div>
           <div id="ai-faq-list" style="margin-top:8px"></div>
@@ -1145,27 +1149,27 @@
 
         <div class="toolbar" style="margin-top:14px">
           <button class="btn green" id="btn-ai-save">Salvar configuração de IA</button>
-          <button class="btn dark" id="btn-ai-test">🧪 Testar IA</button>
+          <button class="btn dark" id="btn-ai-test" data-help="Faz uma pergunta de exemplo e mostra o que a IA responderia e se enviaria sozinha. Nada é enviado a nenhum comprador.">🧪 Testar IA</button>
         </div>
         <div id="ai-test-result" style="margin-top:10px"></div>
       </div>
 
       <!-- Web search for the listing assistant (v6.35) -->
       <div class="block" id="search-block">
-        <div class="block-head"><h2>Busca na web (fotos e códigos de barras)</h2></div>
+        <div class="block-head"><h2 data-help="Opcional. Deixa o assistente do Criar Anúncio procurar fotos e o código de barras do produto na web. A busca envia só o nome do produto.">Busca na web (fotos e códigos de barras)</h2></div>
         <p class="muted small">Opcional. O assistente do Criar Anúncio já usa o catálogo do Mercado Livre e a página que você colar. Com uma chave de busca ele também procura fotos no Google Imagens e o código de barras na web. A busca envia só o nome do produto.</p>
         <ol class="muted small" style="margin:10px 0 0 18px;line-height:1.7">
           <li>Crie uma conta em <a href="https://serper.dev" target="_blank" rel="noopener">serper.dev</a> (2.500 buscas grátis, sem cartão) e copie a <em>API key</em>. Cada "Preencher tudo" usa de 1 a 3 buscas.</li>
           <li>Cole abaixo, clique em <strong>Salvar</strong> e depois em <strong>Testar</strong>.</li>
         </ol>
         <div class="form-grid" style="margin-top:10px">
-          <label class="muted small">Serviço
+          <label class="muted small" data-help="Serper usa os resultados do Google; o Brave tem índice próprio. Os dois têm uma cota grátis.">Serviço
             <select id="search-provider" style="display:block;width:100%;margin-top:4px">
               <option value="serper">Serper — resultados do Google</option>
               <option value="brave">Brave Search</option>
             </select>
           </label>
-          <label class="muted small">Chave da busca
+          <label class="muted small" data-help="Chave de API do serviço escolhido. Em branco, mantém a que já está salva.">Chave da busca
             <input type="password" id="search-key" placeholder="deixe em branco para manter a atual" style="display:block;width:100%;margin-top:4px" autocomplete="off">
           </label>
         </div>
@@ -1179,33 +1183,33 @@
 
       <!-- Receipt -->
       <div class="block" id="rc-block">
-        <div class="block-head"><h2>Recibo de venda (PDF)</h2></div>
+        <div class="block-head"><h2 data-help="Gera um recibo em PDF com os dados da venda e manda no chat do pedido. Os dados do comprador são lidos do Mercado Livre na hora e não ficam guardados. Não substitui a nota fiscal eletrônica.">Recibo de venda (PDF)</h2></div>
         <p class="muted small">Quando o comprador pede nota fiscal, recibo ou comprovante, o sistema gera o recibo com os dados da venda (comprador, CPF/CNPJ, endereço, valor por extenso) e envia no chat do pedido com uma mensagem padrão. Os dados do comprador são lidos do Mercado Livre na hora e não ficam guardados. <strong>O recibo não substitui a nota fiscal eletrônica (NF-e).</strong></p>
         <div class="ai-row">
-          <label class="switch-row"><input type="checkbox" id="rc-enabled"><span><strong>Ativar recibos</strong> — botão nos Pedidos, nas Conversas e no Telegram</span></label>
-          <label class="switch-row"><input type="checkbox" id="rc-auto"><span><strong>Enviar sozinho quando o comprador pedir</strong> — no máximo 1 a cada 10 minutos e 3 por pedido; você é avisado no Telegram</span></label>
+          <label class="switch-row"><input type="checkbox" id="rc-enabled"><span><strong data-help="Liga o botão de recibo nos Pedidos, nas Conversas e no Telegram.">Ativar recibos</strong> — botão nos Pedidos, nas Conversas e no Telegram</span></label>
+          <label class="switch-row"><input type="checkbox" id="rc-auto"><span><strong data-help="Quando o comprador pede nota, recibo ou comprovante no chat, o recibo sai sozinho — no máximo 1 a cada 10 minutos e 3 por pedido. Você é avisado no Telegram.">Enviar sozinho quando o comprador pedir</strong> — no máximo 1 a cada 10 minutos e 3 por pedido; você é avisado no Telegram</span></label>
         </div>
         <div class="form-grid rc-grid" style="margin-top:10px">
-          <label>Seu nome completo ou razão social<input id="rc-name" maxlength="120" placeholder="Ex.: Maria da Silva"></label>
-          <label>CPF ou CNPJ<input id="rc-doc" maxlength="30" inputmode="numeric" placeholder="só números ou com pontos"></label>
-          <label>Cidade (vai antes da data, no fim)<input id="rc-city" maxlength="60" placeholder="Ex.: São Paulo"></label>
-          <label>Garantia quando o anúncio não informa<input id="rc-warranty" maxlength="60" placeholder="Ex.: 3 meses — vazio = não citar garantia"></label>
+          <label data-help="Aparece no recibo como quem vendeu.">Seu nome completo ou razão social<input id="rc-name" maxlength="120" placeholder="Ex.: Maria da Silva"></label>
+          <label data-help="Seu documento, impresso no recibo. Fica só no seu servidor.">CPF ou CNPJ<input id="rc-doc" maxlength="30" inputmode="numeric" placeholder="só números ou com pontos"></label>
+          <label data-help="Vai no fim do recibo, antes da data — ex.: São Paulo, 10 de dezembro de 2026.">Cidade (vai antes da data, no fim)<input id="rc-city" maxlength="60" placeholder="Ex.: São Paulo"></label>
+          <label data-help="Usada no recibo quando o anúncio não tem garantia cadastrada. Vazio: o recibo não cita garantia.">Garantia quando o anúncio não informa<input id="rc-warranty" maxlength="60" placeholder="Ex.: 3 meses — vazio = não citar garantia"></label>
         </div>
         <div class="rc-sig-row">
           <div class="rc-sig-box"><img id="rc-sig-img" alt="Assinatura" class="hidden"><span id="rc-sig-none" class="muted small">Sem imagem de assinatura — o PDF sai com uma linha para assinar à mão.</span></div>
           <div class="toolbar" style="margin:8px 0 0">
             <input type="file" id="rc-sig-file" accept="image/png,image/jpeg,image/webp" class="hidden">
-            <button class="btn dark sm" id="btn-rc-sig">✍ Enviar imagem da assinatura</button>
+            <button class="btn dark sm" id="btn-rc-sig" data-help="Foto ou print da sua assinatura, com fundo branco, para entrar no PDF. Fica só na sua conta do sistema e não vai no backup. Sem imagem, o PDF sai com uma linha para assinar à mão.">✍ Enviar imagem da assinatura</button>
             <button class="btn ghost sm" id="btn-rc-sig-del">Remover</button>
-            <label class="muted small rc-sigw">Tamanho no PDF <input type="range" id="rc-sigw" min="80" max="400" step="10"></label>
+            <label class="muted small rc-sigw" data-help="Largura da assinatura no PDF. Use Ver exemplo para conferir.">Tamanho no PDF <input type="range" id="rc-sigw" min="80" max="400" step="10"></label>
           </div>
           <div class="muted small">Foto ou print da sua assinatura (fundo branco). Ela fica guardada só na sua conta do sistema e não vai no backup.</div>
         </div>
         <div class="form-grid" style="margin-top:14px">
-          <label>Mensagem enviada junto com o PDF <span class="muted small" id="rc-message-count"></span><textarea id="rc-message" rows="3" maxlength="350"></textarea></label>
-          <label>Palavras que identificam o pedido de recibo (separe por vírgula)<textarea id="rc-keywords" rows="2" maxlength="600"></textarea></label>
-          <label>Título do documento<input id="rc-title" maxlength="80"></label>
-          <label>Texto do recibo<textarea id="rc-body" rows="16" class="rc-mono" maxlength="6000"></textarea></label>
+          <label data-help="Texto que vai no chat junto com o arquivo. Até 350 caracteres, o limite do Mercado Livre.">Mensagem enviada junto com o PDF <span class="muted small" id="rc-message-count"></span><textarea id="rc-message" rows="3" maxlength="350"></textarea></label>
+          <label data-help="Se a mensagem do comprador tiver uma dessas palavras, o sistema entende que é um pedido de recibo. Com a IA ligada, pedidos escritos de outro jeito também são reconhecidos.">Palavras que identificam o pedido de recibo (separe por vírgula)<textarea id="rc-keywords" rows="2" maxlength="600"></textarea></label>
+          <label data-help="O título no topo do PDF.">Título do documento<input id="rc-title" maxlength="80"></label>
+          <label data-help="O modelo do recibo. As variáveis entre chaves viram os dados da venda; veja Como o modelo funciona, logo abaixo.">Texto do recibo<textarea id="rc-body" rows="16" class="rc-mono" maxlength="6000"></textarea></label>
           <div class="rc-vars" id="rc-vars"></div>
           <details class="rc-help"><summary>Como o modelo funciona</summary>
             <ul class="muted small">
@@ -1217,8 +1221,8 @@
               <li>Parágrafos são separados por uma linha em branco.</li>
             </ul>
           </details>
-          <label>Bloco da assinatura (abaixo da imagem)<textarea id="rc-signer" rows="2" maxlength="300"></textarea></label>
-          <label>Nome do arquivo<input id="rc-file" maxlength="80"></label>
+          <label data-help="O texto embaixo da assinatura, como o seu nome e o documento.">Bloco da assinatura (abaixo da imagem)<textarea id="rc-signer" rows="2" maxlength="300"></textarea></label>
+          <label data-help="O nome do PDF que o comprador recebe. Aceita variáveis, como {pedido}.">Nome do arquivo<input id="rc-file" maxlength="80"></label>
         </div>
         <div class="toolbar" style="margin-top:12px">
           <button class="btn green" id="btn-rc-save">Salvar recibo</button>
@@ -1226,7 +1230,7 @@
           <button class="btn ghost" id="btn-rc-reset">Restaurar modelo padrão</button>
         </div>
         <div class="toolbar rc-test">
-          <input id="rc-test-order" inputmode="numeric" placeholder="Nº de um pedido seu">
+          <input id="rc-test-order" inputmode="numeric" placeholder="Nº de um pedido seu" data-help="Digite o número de um pedido seu para ver como fica o recibo dele, ou para mandá-lo de verdade ao comprador.">
           <button class="btn dark sm" id="btn-rc-test-pdf">Ver PDF desse pedido</button>
           <button class="btn ghost sm" id="btn-rc-test-send">Enviar ao comprador</button>
         </div>
@@ -1235,14 +1239,14 @@
 
       <!-- Catalog -->
       <div class="block" id="cat-block">
-        <div class="block-head"><h2>Catálogo — preço para ganhar</h2></div>
+        <div class="block-head"><h2 data-help="As regras do ajuste de preço dos seus anúncios de catálogo. O preço mínimo de cada anúncio fica na tela Catálogo.">Catálogo — preço para ganhar</h2></div>
         <p class="muted small">Nos anúncios de catálogo, o Mercado Livre informa quem está em 1º lugar e o preço que faria você ganhar. Veja na tela <strong>Catálogo</strong> e defina em cada anúncio o seu <strong>preço mínimo</strong>. O ajuste automático só muda o preço quando o preço para ganhar (calculado pelo Mercado Livre para aquele anúncio, já considerando se ele é Clássico ou Premium) fica igual ou acima do mínimo — aí vai direto para esse valor. Se ficar abaixo do mínimo, nada muda e você recebe o aviso. Ele também não briga com outro anúncio seu no mesmo catálogo.</p>
-        <label class="switch-row"><input type="checkbox" id="cat-alert"><span><strong>Avisar no Telegram</strong> quando perder o 1º lugar (com botão para aplicar o preço)</span></label>
-        <label class="switch-row"><input type="checkbox" id="cat-auto"><span><strong>Ajustar o preço sozinho</strong> — só nos anúncios com preço mínimo e "automático" ligados</span></label>
+        <label class="switch-row"><input type="checkbox" id="cat-alert"><span><strong data-help="Avisa quando um anúncio seu de catálogo perde o 1º lugar, com um botão para aplicar o preço para ganhar.">Avisar no Telegram</strong> quando perder o 1º lugar (com botão para aplicar o preço)</span></label>
+        <label class="switch-row"><input type="checkbox" id="cat-auto"><span><strong data-help="Muda o preço sozinho para o preço para ganhar, só nos anúncios com preço mínimo e automático ligados, e nunca abaixo do mínimo.">Ajustar o preço sozinho</strong> — só nos anúncios com preço mínimo e "automático" ligados</span></label>
         <div class="form-grid cat-grid" style="margin-top:8px">
-          <label>Intervalo mínimo entre ajustes do mesmo anúncio (minutos)<input type="number" id="cat-cooldown" min="10" max="1440"></label>
-          <label>Queda máxima por ajuste (%) — acima disso, pergunta no Telegram<input type="number" id="cat-maxdrop" min="1" max="50" step="0.5"></label>
-          <label>Imposto sobre a venda (%) — opcional, só para mostrar o lucro na tela Catálogo<input type="number" id="cat-tax" min="0" max="50" step="0.1" placeholder="Ex.: 6"></label>
+          <label data-help="Tempo mínimo entre dois ajustes automáticos no mesmo anúncio, para o preço não mudar toda hora.">Intervalo mínimo entre ajustes do mesmo anúncio (minutos)<input type="number" id="cat-cooldown" min="10" max="1440"></label>
+          <label data-help="Se o novo preço ficar mais do que essa porcentagem abaixo do atual, o sistema não muda sozinho: pergunta no Telegram.">Queda máxima por ajuste (%) — acima disso, pergunta no Telegram<input type="number" id="cat-maxdrop" min="1" max="50" step="0.5"></label>
+          <label data-help="Só entra na conta do lucro mostrado na tela Catálogo e no Otimizador. Não muda preço nenhum.">Imposto sobre a venda (%) — opcional, só para mostrar o lucro na tela Catálogo<input type="number" id="cat-tax" min="0" max="50" step="0.1" placeholder="Ex.: 6"></label>
         </div>
         <div class="toolbar" style="margin-top:10px"><button class="btn green" id="btn-cat-save">Salvar catálogo</button></div>
         <div class="muted small">Para os avisos chegarem na hora, na sua aplicação do Mercado Livre (DevCenter → Notificações) marque os tópicos <code>questions</code> e <code>catalog_item_competition_status</code>. Sem isso, o sistema confere sozinho 2× por hora.</div>
@@ -1251,7 +1255,7 @@
       <!-- Health -->
       <div class="block">
         <div class="block-head">
-          <h2>Saúde do Sistema</h2>
+          <h2 data-help="Mostra se está tudo funcionando: envio automático, acesso à sua conta do Mercado Livre (token), a fila e o uso do limite grátis da Cloudflare no dia.">Saúde do Sistema</h2>
           <button class="btn ghost sm" id="btn-health-refresh">↻ Atualizar</button>
         </div>
         <div id="health-info" class="info-grid"></div>
@@ -1259,7 +1263,7 @@
 
       <!-- Vacation mode -->
       <div class="block">
-        <div class="block-head"><h2>Modo Férias</h2></div>
+        <div class="block-head"><h2 data-help="Para o envio automático até a data escolhida e religa sozinho nessa data. As vendas feitas durante as férias ficam na fila e recebem as mensagens quando ele voltar. A IA das perguntas e conversas continua.">Modo Férias</h2></div>
         <p class="muted small">Pausa o monitoramento até a data escolhida. Ao chegar a data, reativa automaticamente.</p>
         <div class="form-grid" style="margin-top:10px">
           <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
@@ -1273,15 +1277,15 @@
 
       <!-- Notifications -->
       <div class="block">
-        <div class="block-head"><h2>Notificações</h2></div>
+        <div class="block-head"><h2 data-help="Avisos no próprio navegador quando entra uma venda nova, enquanto o painel está aberto. Valem só para este navegador.">Notificações</h2></div>
         <div style="display:flex;flex-direction:column;gap:10px">
           <label style="display:flex;gap:10px;align-items:center;cursor:pointer">
             <input type="checkbox" id="notify-sound" style="width:18px;height:18px;accent-color:var(--accent-2)">
-            <span>🔊 <strong>Som ao detectar venda nova</strong> <span class="muted small">(quando a aba está aberta)</span></span>
+            <span>🔊 <strong data-help="Toca um som quando aparece uma venda nova, com a aba do painel aberta.">Som ao detectar venda nova</strong> <span class="muted small">(quando a aba está aberta)</span></span>
           </label>
           <label style="display:flex;gap:10px;align-items:center;cursor:pointer">
             <input type="checkbox" id="notify-push" style="width:18px;height:18px;accent-color:var(--accent-2)">
-            <span>🔔 <strong>Notificação do navegador</strong> <span class="muted small">(funciona mesmo com aba minimizada — clique abaixo para conceder permissão)</span></span>
+            <span>🔔 <strong data-help="Mostra um aviso no canto da tela mesmo com a aba minimizada (o painel precisa estar aberto). O navegador pede a sua permissão.">Notificação do navegador</strong> <span class="muted small">(funciona mesmo com aba minimizada — clique abaixo para conceder permissão)</span></span>
           </label>
           <button class="btn dark sm" id="btn-notify-test" style="align-self:flex-start">🧪 Testar notificação</button>
         </div>
@@ -1289,7 +1293,7 @@
 
       <!-- Theme -->
       <div class="block">
-        <div class="block-head"><h2>Aparência</h2></div>
+        <div class="block-head"><h2 data-help="Tema escuro ou claro e a cor de destaque. Fica salvo só neste navegador.">Aparência</h2></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <span>Tema:</span>
           <button class="btn ghost sm" data-theme-set="dark">🌙 Escuro</button>
@@ -1301,46 +1305,44 @@
 
       <!-- Backup/Restore -->
       <div class="block">
-        <div class="block-head"><h2>Backup e Restauração</h2></div>
+        <div class="block-head"><h2 data-help="Cópia de segurança dos seus dados. Com o Telegram conectado, um backup também chega lá toda semana.">Backup e Restauração</h2></div>
         <p class="muted small">Exporte todos os dados (produtos, mensagens, templates, histórico) ou restaure de um backup anterior.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          <button class="btn dark" id="btn-backup-export">⬇ Exportar backup</button>
-          <button class="btn ghost" id="btn-backup-import">⬆ Importar backup</button>
+          <button class="btn dark" id="btn-backup-export" data-help="Baixa um arquivo .json com produtos, mensagens, modelos, configurações e histórico. Tokens, senhas e chaves de API saem removidos; o estoque da tela Chaves não vai junto.">⬇ Exportar backup</button>
+          <button class="btn ghost" id="btn-backup-import" data-help="Restaura um arquivo exportado antes: configurações, produtos, mensagens, modelos e histórico. Não mexe em tokens, na senha nem na fila, para não reenviar mensagens.">⬆ Importar backup</button>
           <input type="file" id="backup-file" accept=".json" hidden>
         </div>
       </div>
 
       <!-- Manual Credentials (advanced) -->
-      <details class="templates-section">
-        <summary>🔧 Credenciais avançadas (manual)</summary>
-        <div class="templates-content">
-          <p class="muted small" style="margin-bottom:12px">Use isso apenas se precisar editar credenciais manualmente. Em geral, use a aba <strong>OAuth</strong> abaixo.</p>
-          <div class="form-grid">
-            <label>Access Token<input id="cfg-access"></label>
-            <label>Refresh Token<input id="cfg-refresh"></label>
-            <label>Client ID<input id="cfg-cid"></label>
-            <label>Client Secret<input type="password" id="cfg-cs"></label>
-            <label>Seller ID<input id="cfg-seller"></label>
-            <button class="btn blue" id="btn-savecreds">💾 Salvar no Worker</button>
-          </div>
+      <div class="block" id="creds-block">
+        <div class="block-head"><h2 data-help="Os dados de acesso ao Mercado Livre, para editar à mão. Normalmente não precisa: a autorização (OAuth), logo abaixo, preenche tudo sozinha.">Credenciais avançadas (manual)</h2></div>
+        <p class="muted small" style="margin-bottom:12px">Use isso apenas se precisar editar credenciais manualmente. Em geral, use o <strong>OAuth</strong> abaixo.</p>
+        <div class="form-grid">
+          <label data-help="Acesso temporário à sua conta, que vale algumas horas. O sistema renova sozinho.">Access Token<input id="cfg-access"></label>
+          <label data-help="Usado para renovar o Access Token sem você precisar autorizar de novo.">Refresh Token<input id="cfg-refresh"></label>
+          <label data-help="O número da sua aplicação no DevCenter do Mercado Livre.">Client ID<input id="cfg-cid"></label>
+          <label data-help="A senha da sua aplicação no DevCenter. Não compartilhe.">Client Secret<input type="password" id="cfg-cs"></label>
+          <label data-help="O número da sua conta de vendedor no Mercado Livre.">Seller ID<input id="cfg-seller"></label>
+          <button class="btn blue" id="btn-savecreds">💾 Salvar no Worker</button>
         </div>
-      </details>
+      </div>
 
       <!-- OAuth integrated -->
       <div class="block">
-        <div class="block-head"><h2>OAuth Mercado Livre (integrado)</h2></div>
+        <div class="block-head"><h2 data-help="Autoriza o sistema a usar a sua conta do Mercado Livre. Refaça se o token parar de renovar ou se você trocar a aplicação no DevCenter.">OAuth Mercado Livre (integrado)</h2></div>
         <p class="muted small">Renovar autorização do ML. O processo é automático: clique no botão, autorize no ML, e os tokens são salvos sozinhos.</p>
         <div class="form-grid" style="margin-top:10px">
-          <label>Client ID<input id="oauth-cid" placeholder="Ex: 8667328126564277"></label>
-          <label>Client Secret<input type="password" id="oauth-cs" placeholder="Cole o Client Secret do DevCenter"></label>
-          <label>Redirect URI <span class="muted small">(precisa ser idêntica à cadastrada no DevCenter)</span><input id="oauth-ru" placeholder="https://seu-usuario.github.io/ml-callback"></label>
+          <label data-help="O número da sua aplicação no DevCenter do Mercado Livre.">Client ID<input id="oauth-cid" placeholder="Ex: 8667328126564277"></label>
+          <label data-help="A senha da sua aplicação no DevCenter. Não compartilhe.">Client Secret<input type="password" id="oauth-cs" placeholder="Cole o Client Secret do DevCenter"></label>
+          <label data-help="Para onde o Mercado Livre volta depois que você autoriza. Precisa ser igual, letra por letra, ao endereço cadastrado na sua aplicação no DevCenter.">Redirect URI <span class="muted small">(precisa ser idêntica à cadastrada no DevCenter)</span><input id="oauth-ru" placeholder="https://seu-usuario.github.io/ml-callback"></label>
           <button class="btn green" id="btn-oauth-start">🔑 Iniciar autorização</button>
         </div>
         <div id="oauth-result" style="margin-top:10px"></div>
       </div>
 
       <div class="block">
-        <div class="block-head"><h2>Sobre o Sistema</h2></div>
+        <div class="block-head"><h2 data-help="O endereço e a versão do servidor (Cloudflare) e do painel. Se aparecer aviso de versões diferentes, atualize a parte que ficou para trás.">Sobre o Sistema</h2></div>
         <div class="info-grid">
           <div><span class="muted">Worker:</span> <span id="info-worker">—</span></div>
           <div><span class="muted">Versão do Worker:</span> <span id="info-version">—</span></div>
@@ -1366,6 +1368,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6390"></script>
+<script src="app.js?v=6391"></script>
 </body>
 </html>

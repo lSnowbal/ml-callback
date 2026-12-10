@@ -13,6 +13,7 @@ body {
 :root, [data-theme="dark"] {
   --bg: #0f0f10;
   --bg-grad: linear-gradient(180deg, #0f0f10 0%, #16161a 100%);
+  --bg-end: #16161a;
   --surface: #1c1c1e;
   --surface-2: #2c2c2e;
   --surface-3: #3a3a3c;
@@ -48,6 +49,7 @@ body {
 [data-theme="light"] {
   --bg: #f5f5f7;
   --bg-grad: linear-gradient(180deg, #f5f5f7 0%, #ebebed 100%);
+  --bg-end: #ebebed;
   --surface: #ffffff;
   --surface-2: #f5f5f7;
   --surface-3: #ebebed;
@@ -73,7 +75,7 @@ body {
   color-scheme: light;
 }
 
-body { background: var(--bg-grad); }
+body { background-color: var(--bg-end); background-image: var(--bg-grad); background-repeat: no-repeat; background-attachment: fixed; }
 
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
@@ -1631,3 +1633,39 @@ a:hover { text-decoration: underline; }
 .ver-banner b { color: var(--warning-text); }
 .ver-banner-x { width: 28px; height: 28px; font-size: 12px; }
 @media (max-width: 700px) { .ver-banner { margin: 10px 12px 0; } }
+
+/* ── Ajuda: um "?" ao lado das opções, com a explicação ao passar o mouse,
+      tocar ou chegar pelo teclado (v6.39.1) ── */
+.help-q {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin: 0 0 0 6px; padding: 0; flex-shrink: 0;
+  border-radius: 50%; border: 1px solid var(--border-strong); background: transparent; color: var(--muted);
+  font: 600 10px/1 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: 0; text-transform: none; cursor: help; vertical-align: 1px; user-select: none;
+  transition: color .12s, border-color .12s;
+}
+.help-q::before { content: ''; position: absolute; inset: -7px; } /* bigger target for fingers */
+.help-q:hover, .help-q.on { color: var(--accent-2-text); border-color: var(--accent-2); }
+.help-q:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; color: var(--accent-2-text); }
+.help-q.after { align-self: center; }
+/* a long section title wraps beside its "?", instead of pushing it to a line of its own */
+.block.sec > .block-head h2 { display: flex; align-items: center; min-width: 0; }
+.block.sec > .block-head h2 > .help-q { margin-left: 8px; }
+.help-tip {
+  position: fixed; left: 0; top: 0; z-index: 3000; pointer-events: none;
+  max-width: min(320px, calc(100vw - 16px)); padding: 9px 12px; border-radius: 10px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); box-shadow: var(--shadow);
+  font-size: 12.5px; line-height: 1.5; font-weight: 400; letter-spacing: 0; text-transform: none; text-align: left;
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.help-tip[hidden] { display: none; }
+
+/* ── Configurações: abrir ou fechar todas as seções (v6.39.1) ── */
+.screen-head-tools { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.cfg-all { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
+.cfg-all:hover, .cfg-all:focus-visible { color: var(--text); }
+.cfg-all:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.cfg-all svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.seg-help { display: inline-flex; align-items: center; vertical-align: middle; margin-left: 4px; }
+.help-legend { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%;
+  border: 1px solid var(--border-strong); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 1; vertical-align: 1px; }

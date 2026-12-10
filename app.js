@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.39';
+  const PANEL_VERSION = '6.39.1'; // only the panel changed: the server (worker) is still 6.39
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -228,6 +228,7 @@
     };
     safe('setupNav', setupNav);
     safe('setupConfigSections', setupConfigSections);
+    safe('setupHelp', setupHelp);
     safe('setupTheme', setupTheme);
     safe('setupActions', setupActions);
     safe('setupKeyboard', setupKeyboard);
@@ -260,6 +261,18 @@
     const remember = (key, open) => {
       try { const all = JSON.parse(localStorage.getItem(CFG_SECS_KEY) || '{}') || {}; all[key] = open; localStorage.setItem(CFG_SECS_KEY, JSON.stringify(all)); } catch { /* modo privado */ }
     };
+    const secs = [];
+    const allBtn = $('cfg-all');
+    const ICONS = { open: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 9 12 4 17 9"/><polyline points="7 15 12 20 17 15"/></svg>',
+      close: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 4 12 9 17 4"/><polyline points="7 20 12 15 17 20"/></svg>' };
+    // the corner button shows what it will do: open all while any section is closed, otherwise close all
+    const syncAll = () => {
+      if (!allBtn) return;
+      const anyClosed = secs.some(x => x.b.classList.contains('sec-closed'));
+      const label = anyClosed ? 'Abrir todas as seções' : 'Fechar todas as seções';
+      allBtn.innerHTML = anyClosed ? ICONS.open : ICONS.close;
+      allBtn.title = label; allBtn.setAttribute('aria-label', label); allBtn.dataset.next = anyClosed ? 'open' : 'close';
+    };
     scr.querySelectorAll(':scope > .block').forEach(b => {
       const head = b.querySelector(':scope > .block-head'), h2 = head?.querySelector('h2');
       if (!h2) return;
@@ -273,15 +286,102 @@
       h2.appendChild(btn);
       b.classList.add('sec');
       b.dataset.sec = key;
-      const set = open => { b.classList.toggle('sec-closed', !open); btn.setAttribute('aria-expanded', String(open)); };
+      const set = open => { b.classList.toggle('sec-closed', !open); btn.setAttribute('aria-expanded', String(open)); syncAll(); };
+      secs.push({ b, key, set });
       set(key in saved ? !!saved[key] : CFG_OPEN.has(key));
       btn.addEventListener('click', () => { const open = b.classList.contains('sec-closed'); set(open); remember(key, open); });
-      // another button of the header (e.g. "+ Adicionar outra conta") opens the block too
+      // another button of the header (e.g. "+ Adicionar outra conta") opens the block too — not the "?" of the help
       head.addEventListener('click', e => {
         const other = e.target.closest('button');
-        if (other && other !== btn && b.classList.contains('sec-closed')) { set(true); remember(key, true); }
+        if (other && other !== btn && !other.classList.contains('help-q') && b.classList.contains('sec-closed')) { set(true); remember(key, true); }
       });
     });
+    if (allBtn) {
+      allBtn.addEventListener('click', () => {
+        const open = allBtn.dataset.next === 'open';
+        let all = {}; try { all = JSON.parse(localStorage.getItem(CFG_SECS_KEY) || '{}') || {}; } catch { /* corrompido */ }
+        for (const x of secs) { x.set(open); all[x.key] = open; }
+        try { localStorage.setItem(CFG_SECS_KEY, JSON.stringify(all)); } catch { /* modo privado */ }
+        syncAll();
+      });
+      syncAll();
+    }
+  }
+
+  // ─── Ajuda: um "?" ao lado das opções (v6.39.1) ──────────────────
+  // Any element with data-help="…" gets a small "?" button. Hovering, tapping or
+  // reaching it with the keyboard shows the text in one floating bubble (so a
+  // scrolling box never cuts it). Works for what JS draws later, too.
+  function setupHelp() {
+    if (state.helpReady) return;
+    state.helpReady = true;
+    const tip = el('div', { id: 'help-tip', class: 'help-tip', role: 'tooltip' });
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    let cur = null, pinned = false;
+    const CONTROL = /^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/;
+    const attach = node => {
+      const text = node.getAttribute('data-help');
+      if (!text || node.hasAttribute('data-help-on')) return;
+      node.setAttribute('data-help-on', '');
+      const b = el('button', { type: 'button', class: 'help-q', 'aria-label': `Ajuda: ${text}` }, '?');
+      b.helpNode = node;
+      // after a button/field; after the text of a label (before its field); else at the end
+      const after = CONTROL.test(node.tagName) || node.getAttribute('data-help-pos') === 'after';
+      const field = after ? null : [...node.children].find(c => /^(INPUT|SELECT|TEXTAREA)$/.test(c.tagName));
+      if (after) {
+        node.insertAdjacentElement('afterend', b);
+        b.classList.add('after');
+        // in a toolbar the gap would push it away from its button: keep it close
+        const ps = node.parentElement ? getComputedStyle(node.parentElement) : null;
+        const gap = ps && /flex|grid/.test(ps.display) ? parseFloat(ps.columnGap) || 0 : 0;
+        if (gap > 5) b.style.marginLeft = `${5 - gap}px`;
+      } else if (field) node.insertBefore(b, field);
+      else node.appendChild(b);
+    };
+    const scan = root => {
+      if (!root || root.nodeType !== 1) return;
+      if (root.hasAttribute('data-help')) attach(root);
+      root.querySelectorAll('[data-help]:not([data-help-on])').forEach(attach);
+    };
+    const hide = () => { if (cur) cur.classList.remove('on'); cur = null; pinned = false; tip.hidden = true; };
+    const show = (b, pin) => {
+      if (cur && cur !== b) cur.classList.remove('on');
+      cur = b; pinned = !!pin; b.classList.add('on');
+      tip.textContent = b.helpNode?.getAttribute('data-help') || '';
+      tip.hidden = false;
+      // above the "?" — below when there is no room — always inside the window
+      const r = b.getBoundingClientRect(), m = 8, tw = tip.offsetWidth, th = tip.offsetHeight;
+      const left = Math.max(m, Math.min(window.innerWidth - tw - m, r.left + r.width / 2 - tw / 2));
+      let top = r.top - th - 8;
+      if (top < m) top = Math.max(m, Math.min(r.bottom + 8, window.innerHeight - th - m));
+      tip.style.left = `${Math.round(left)}px`; tip.style.top = `${Math.round(top)}px`;
+    };
+    document.addEventListener('mouseover', e => { const b = e.target.closest?.('.help-q'); if (b && b !== cur) show(b, false); });
+    document.addEventListener('mouseout', e => {
+      const b = e.target.closest?.('.help-q');
+      if (b && b === cur && !pinned && !b.contains(e.relatedTarget)) hide();
+    });
+    document.addEventListener('focusin', e => { if (e.target.classList?.contains('help-q') && e.target !== cur) show(e.target, false); });
+    document.addEventListener('focusout', e => { if (e.target === cur && !pinned) hide(); });
+    // click or tap pins it (a second one closes). Caught before anything else, so
+    // it never opens a section, ticks a box or clicks the row underneath.
+    document.addEventListener('click', e => {
+      const b = e.target.closest?.('.help-q');
+      if (b) {
+        e.preventDefault(); e.stopPropagation();
+        if (cur === b && pinned) hide(); else show(b, true);
+        return;
+      }
+      if (pinned) hide();
+    }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && cur) hide(); });
+    window.addEventListener('scroll', () => { if (cur) hide(); }, true);
+    window.addEventListener('resize', () => { if (cur) hide(); });
+    scan(document.body);
+    new MutationObserver(list => {
+      for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && n !== tip && !n.classList?.contains('help-q')) scan(n);
+    }).observe(document.body, { childList: true, subtree: true });
   }
 
   // ─── Theme ──────────────────────────────────────────────────────
@@ -686,10 +786,10 @@
     $('modal-body').innerHTML = `
       <div class="muted small" style="margin-bottom:12px">${esc(p.title || p.id)}</div>
       <div class="form-grid">
-        <label>Chave/Serial <span class="muted small">(usada na variável {key})</span><input id="m-key" value="${esc(p.product_key || '')}" placeholder="Ex: ABC123-XYZ" ${pool ? 'disabled' : ''}></label>
+        <label data-help="A chave que entra no lugar de {key} nas mensagens automáticas — a mesma em toda venda. Para uma chave diferente por venda, use a tela Chaves (modo Estoque).">Chave/Serial <span class="muted small">(usada na variável {key})</span><input id="m-key" value="${esc(p.product_key || '')}" placeholder="Ex: ABC123-XYZ" ${pool ? 'disabled' : ''}></label>
         ${pool ? '<div class="muted small">Este anúncio usa estoque de chaves — configure em <strong>Chaves</strong>.</div>' : ''}
-        <label>Estoque atual<input id="m-stock" type="number" value="${typeof p.available_quantity === 'number' ? p.available_quantity : 0}" min="0"></label>
-        <label>Intervalo mínimo entre mensagens (segundos)<input type="number" id="m-min" value="${Number(p.delay_min) || 15}" min="0"></label>
+        <label data-help="Quantidade disponível no anúncio do Mercado Livre. Mudar aqui e salvar muda o estoque do anúncio lá.">Estoque atual<input id="m-stock" type="number" value="${typeof p.available_quantity === 'number' ? p.available_quantity : 0}" min="0"></label>
+        <label data-help="Tempo de espera entre uma mensagem automática e a próxima da mesma venda. O sistema sorteia um valor entre o mínimo e o máximo, para não parecer robô.">Intervalo mínimo entre mensagens (segundos)<input type="number" id="m-min" value="${Number(p.delay_min) || 15}" min="0"></label>
         <label>Intervalo máximo entre mensagens (segundos)<input type="number" id="m-max" value="${Number(p.delay_max) || 45}" min="0"></label>
         <div class="muted small">As mensagens saem no ciclo de 1 minuto do sistema: intervalos menores que 60 s viram ~1 minuto.</div>
       </div>
@@ -1311,7 +1411,8 @@
     if ($('info-worker')) $('info-worker').textContent = state.worker;
     try {
       const ping = await fetch(state.worker.replace(/\/$/, '') + '/ping').then(r => r.json());
-      if ($('info-version')) $('info-version').textContent = 'v' + (ping.v || '?') + (ping.v === PANEL_VERSION ? '' : ` (painel v${PANEL_VERSION} — atualize os dois juntos)`);
+      const mm = v => String(v || '').split('.').slice(0, 2).join('.'); // 6.39.1 is a panel fix for the 6.39 server
+      if ($('info-version')) $('info-version').textContent = 'v' + (ping.v || '?') + (mm(ping.v) === mm(PANEL_VERSION) ? '' : ` (painel v${PANEL_VERSION} — atualize os dois juntos)`);
     } catch { if ($('info-version')) $('info-version').textContent = '—'; }
     if ($('info-panel')) $('info-panel').textContent = 'v' + PANEL_VERSION;
   }
@@ -2164,13 +2265,13 @@
         <div><span class="muted">Versão Worker:</span> v${esc(h.version)}</div>
         <div><span class="muted">Monitoramento:</span> ${fmt(h.monitoring)} ${h.monitoring ? 'Ativo' : (h.vacation_active ? 'Em férias' : 'Pausado')}</div>
         <div><span class="muted">Token:</span> ${fmt(h.token_set && !h.token_problem)} ${!h.token_set ? 'Ausente' : h.token_problem ? 'Renovação falhando — refaça a autorização' : 'OK'}</div>
-        <div><span class="muted">Auto-renovação:</span> ${fmt(h.auto_refresh_ready)} ${h.auto_refresh_ready ? 'Pronta' : 'Faltando credenciais'}</div>
+        <div><span class="muted" data-help="Com o Client ID e o Client Secret salvos, o acesso à sua conta (token) é renovado sozinho antes de vencer, sem você precisar autorizar de novo.">Auto-renovação:</span> ${fmt(h.auto_refresh_ready)} ${h.auto_refresh_ready ? 'Pronta' : 'Faltando credenciais'}</div>
         <div><span class="muted">Última renovação:</span> ${h.last_refresh_at ? formatDate(h.last_refresh_at) : 'Nunca'}</div>
         <div><span class="muted">Próxima renovação em:</span> ${Number(h.next_proactive_refresh_in_minutes) || 0} min</div>
         ${rateLimitRow}
         <div><span class="muted">Fila total:</span> ${Number(h.queue_size) || 0} pedido(s)</div>
-        <div><span class="muted">Aguardando chat:</span> ${Number(h.queue_awaiting_chat) || 0} pedido(s)</div>
-        <div><span class="muted">Prontos para enviar:</span> ${Number(h.queue_ready) || 0} pedido(s)</div>
+        <div><span class="muted" data-help="Vendas em que o Mercado Livre ainda não deixa o vendedor escrever primeiro. As mensagens saem quando o comprador escrever ou quando o chat abrir; o sistema confere sozinho.">Aguardando chat:</span> ${Number(h.queue_awaiting_chat) || 0} pedido(s)</div>
+        <div><span class="muted" data-help="Vendas cuja próxima mensagem já pode sair. O sistema envia a cada minuto.">Prontos para enviar:</span> ${Number(h.queue_ready) || 0} pedido(s)</div>
         ${h.last_order ? `<div><span class="muted">Última venda:</span> ${esc(h.last_order.buyer)} (${Number(h.last_order.msgs_sent) || 0} msgs)</div>` : ''}
       `;
       loadVacationStatus(h);
@@ -2187,7 +2288,7 @@
         };
         cont.innerHTML += `
           <div style="grid-column:1/-1;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-            <div class="muted small" style="margin-bottom:6px"><strong>Consumo KV hoje</strong> — estimativa do próprio Worker</div>
+            <div class="muted small" style="margin-bottom:6px"><strong data-help="O plano grátis da Cloudflare tem um limite diário de gravações, leituras e listagens no banco de dados do sistema (KV). Se um limite acabar, o sistema fica sem conseguir gravar ou ler até as 21h (horário de Brasília), quando a Cloudflare zera a conta. No uso normal fica bem abaixo.">Consumo KV hoje</strong> — estimativa do próprio Worker</div>
             <div><span class="muted small">Listagens (limite crítico)</span>${bar(u.lists, u.limits.lists)}</div>
             <div><span class="muted small">Escritas</span>${bar(u.writes, u.limits.writes)}</div>
             <div><span class="muted small">Leituras</span>${bar(u.reads, u.limits.reads)}</div>
@@ -3038,17 +3139,18 @@
 
   // ════════════ TELEGRAM ════════════
   const TG_ALERTS = [
-    ['new_question', 'Pergunta ou mensagem de comprador para você responder'],
-    ['ai_auto', 'IA respondeu sozinha'],
-    ['receipt', 'Recibo enviado (ou que não deu para enviar)'],
-    ['catalog', 'Catálogo: perdeu o 1º lugar / preço ajustado'],
-    ['claim', 'Reclamação aberta'],
-    ['token_fail', 'Falha ao renovar token'],
-    ['rate_limit', 'Rate limit do ML'],
-    ['recovered', 'Pedido recuperado'],
-    ['key_low', 'Estoque de chaves baixo'],
-    ['watchdog', 'Verificação de saúde'],
-    ['daily_summary', 'Resumo diário'],
+    ['new_question', 'Pergunta ou mensagem de comprador para você responder',
+      'Chega quando um comprador pergunta num anúncio ou escreve numa venda e a IA não respondeu sozinha (ou está desligada). Desligado, essas mensagens só aparecem no painel, em Conversas.'],
+    ['ai_auto', 'IA respondeu sozinha', 'Uma cópia de cada resposta que a IA publicou ou enviou sozinha, para você acompanhar.'],
+    ['receipt', 'Recibo enviado (ou que não deu para enviar)', 'Avisa quando um recibo saiu sozinho, ou quando o comprador pediu e não deu para mandar.'],
+    ['catalog', 'Catálogo: perdeu o 1º lugar / preço ajustado', 'Quando um anúncio seu de catálogo perde o 1º lugar (com botão para aplicar o preço) ou quando o preço foi ajustado sozinho.'],
+    ['claim', 'Reclamação aberta', 'Quando um comprador abre reclamação. As mensagens automáticas daquela venda param na hora.'],
+    ['token_fail', 'Falha ao renovar token', 'Quando o sistema não consegue renovar o acesso à sua conta do Mercado Livre. Se continuar, refaça a autorização em Configurações → OAuth.'],
+    ['rate_limit', 'Rate limit do ML', 'Quando o Mercado Livre pede uma pausa por excesso de pedidos ao sistema. Os envios esperam alguns minutos e voltam sozinhos.'],
+    ['recovered', 'Pedido recuperado', 'Quando uma venda que não chegou pelo aviso do Mercado Livre é encontrada na conferência a cada 10 minutos e entra na fila.'],
+    ['key_low', 'Estoque de chaves baixo', 'Quando as chaves de um anúncio estão acabando, acabaram ou faltou chave para uma venda (o anúncio em modo Estoque é pausado).'],
+    ['watchdog', 'Verificação de saúde', 'Conferência de hora em hora: token sem renovar, envio pausado, venda presa na fila há mais de 2 h, IA do computador desligada com perguntas esperando.'],
+    ['daily_summary', 'Resumo diário', 'Às 23h50: vendas do dia, mensagens enviadas, vendas confirmadas, falhas e o que ficou na fila.'],
   ];
   state.tgAlerts = {};
 
@@ -3063,12 +3165,12 @@
       const box = $('tg-alerts');
       if (box) {
         box.innerHTML = '<div class="muted small" style="margin-bottom:6px">Quais alertas receber:</div>';
-        TG_ALERTS.forEach(([k, label]) => {
+        TG_ALERTS.forEach(([k, label, help]) => {
           const row = el('label', { class: 'switch-row' });
           const cb = el('input', { type: 'checkbox' });
           cb.checked = state.tgAlerts[k] !== false;
           cb.onchange = () => state.tgAlerts[k] = cb.checked;
-          row.append(cb, el('span', {}, label));
+          row.append(cb, el('span', help ? { 'data-help': help } : {}, label));
           box.appendChild(row);
         });
       }
@@ -7567,9 +7669,9 @@
     const on = el('input', { type: 'checkbox', id: 'opt-w-on' }); on.checked = !!c.weekly?.enabled;
     box.append(
       el('div', { class: 'form-grid opt-form' },
-        el('label', {}, 'Margem mínima (% do preço) — abaixo disso o otimizador diz "não vale"', num('opt-min-margin', c.min_margin_pct)),
+        el('label', { 'data-help': 'Quanto do preço precisa sobrar de lucro, depois de tarifas, frete, custo do produto e imposto, para o otimizador considerar que a venda vale a pena.' }, 'Margem mínima (% do preço) — abaixo disso o otimizador diz "não vale"', num('opt-min-margin', c.min_margin_pct)),
         el('label', {}, 'Imposto sobre a venda (%) — o mesmo da tela Catálogo', num('opt-tax', c.tax_pct)),
-        el('div', { class: 'cr-sub' }, 'Limites do verde (o otimizador avisa a partir de 80% do limite)'),
+        el('div', { class: 'cr-sub', 'data-help': 'A cor da sua reputação no Mercado Livre depende das reclamações, das vendas canceladas por você e dos despachos com atraso. Acima dos limites, a conta sai do verde e vende menos.' }, 'Limites do verde (o otimizador avisa a partir de 80% do limite)'),
         el('label', {}, 'Reclamações (%)', num('opt-l-claims', c.limits?.claims)),
         el('label', {}, 'Canceladas por você (%)', num('opt-l-cancel', c.limits?.cancellations)),
         el('label', {}, 'Despachos com atraso (%)', num('opt-l-delay', c.limits?.delayed)),
