@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.38';
+  const PANEL_VERSION = '6.39';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -323,7 +323,7 @@
       if (name === 'fila') loadQueue();
       if (name === 'conversas') { loadInbox(); loadQuestions(); }
       if (name === 'clonar') initCloneSection();
-      if (name === 'logs') loadFullLogs();
+      if (name === 'logs') regInit();
       if (name === 'chaves') initKeysScreen();
       if (name === 'criar') initCreate();
       if (name === 'catalogo') initCatalogScreen();
@@ -363,6 +363,16 @@
     bind('btn-prod-csv-import', 'click', () => $('prod-csv-file')?.click());
     bind('prod-csv-file', 'change', e => { const f = e.target.files?.[0]; if (f) importProductsCSV(f); e.target.value = ''; });
     bind('btn-log-refresh', 'click', loadFullLogs);
+    $$('[data-reg-tab]').forEach(b => b.addEventListener('click', () => regTab(b.dataset.regTab)));
+    bind('btn-act-refresh', 'click', () => actLoad(true));
+    bind('btn-act-export', 'click', actExport);
+    bind('act-period', 'change', () => actLoad(true));
+    ['act-type', 'act-who'].forEach(id => bind(id, 'change', actRender));
+    bind('act-search', 'input', () => { clearTimeout(state.actSearchT); state.actSearchT = setTimeout(actRender, 200); });
+    // back to a tab left open on the Registro: bring it up to date
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.currentScreen === 'logs' && state.regTab === 'acts' && Date.now() - state.act.at > 60000) actLoad(false);
+    });
     bind('btn-log-export', 'click', exportLogs);
     bind('log-search', 'input', renderFullLogs);
     bind('log-filter', 'change', renderFullLogs);
@@ -440,6 +450,7 @@
       const s = await api(`/api/status?since=${state.lastEventTs || 0}`);
       state.status = s;
       renderStatus(s);
+      versionBanner(s.version);
       if (!state.lastEventTs) {
         // first time on this browser: start from "now" (server clock) instead of replaying old events
         state.lastEventTs = s.server_time || Date.now();
@@ -449,6 +460,32 @@
       $('status-text').textContent = e.status === 401 ? 'Chave inválida' : 'Offline';
       $('status-dot').className = 'status-dot red';
     }
+  }
+
+  // Panel and server out of step: the browser kept an old copy of the panel,
+  // or only one of the two was updated. Says which one and how to fix it.
+  function versionBanner(server) {
+    const box = $('ver-banner');
+    if (!box || !server) return;
+    const num = v => { const m = String(v || '').match(/^(\d+)\.(\d+)/); return m ? Number(m[1]) * 1000 + Number(m[2]) : 0; };
+    const sv = num(server), pv = num(PANEL_VERSION), key = `${server}|${PANEL_VERSION}`;
+    let closed = ''; try { closed = sessionStorage.getItem('mlas_ver_banner') || ''; } catch { /* sem storage */ }
+    if (!sv || !pv || sv === pv || closed === key) { box.classList.add('hidden'); return; }
+    if (box.dataset.key === key && !box.classList.contains('hidden')) return;
+    box.dataset.key = key;
+    box.innerHTML = '';
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+    const msg = sv > pv
+      ? [`Este painel está desatualizado (v${PANEL_VERSION}) — o servidor já está na v${server}. `,
+        el('b', {}, `Recarregue sem cache: ${mac ? 'Cmd+Shift+R' : 'Ctrl+Shift+R'}.`),
+        ' Se o aviso continuar, os arquivos novos do site (index.html, app.js e style.css) ainda não foram enviados ao GitHub.']
+      : [`O servidor ainda está na v${server} e este painel já é v${PANEL_VERSION}. `,
+        el('b', {}, 'Publique o worker.js novo no Cloudflare'), ' (Workers → seu worker → Editar código → colar → Deploy). Até lá, algumas funções novas não funcionam.'];
+    box.append(el('span', { class: 'ver-banner-text' }, '⚠️ ', ...msg));
+    if (sv > pv) box.append(el('button', { class: 'btn blue sm', type: 'button', onclick: () => location.replace(`${location.pathname}?r=${Date.now()}`) }, 'Recarregar agora'));
+    box.append(el('button', { class: 'icon-btn ver-banner-x', type: 'button', 'aria-label': 'Fechar aviso', title: 'Fechar',
+      onclick: () => { try { sessionStorage.setItem('mlas_ver_banner', key); } catch { /* sem storage */ } box.classList.add('hidden'); } }, '✕'));
+    box.classList.remove('hidden');
   }
 
   // Polls every 15 s while the tab is visible and every 60 s in the background
@@ -2089,6 +2126,7 @@
     try {
       const r = await api('/api/accounts/switch', { method: 'POST', body: { id }});
       toast(`Conta ativa: ${r.name}`, 'ok');
+      state.act = { entries: [], have: [], today: '', days: 0, at: 0, seq: state.act.seq + 1, shown: 300 }; // the Registro is per account
       await loadAccounts();
       refresh();
     } catch (e) { toast(e.message, 'err'); }
@@ -2670,7 +2708,7 @@
       const st = await api('/api/status');
       state.fullLogs = st.logs || [];
       renderFullLogs();
-      if ($('log-autorefresh')?.checked && state.currentScreen === 'logs') {
+      if ($('log-autorefresh')?.checked && state.currentScreen === 'logs' && state.regTab === 'tech') {
         clearTimeout(state.logTimer);
         state.logTimer = setTimeout(loadFullLogs, 15000);
       }
@@ -2704,6 +2742,190 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `ml-sender-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  // ════════════ REGISTRO DE AÇÕES (v6.39) ════════════
+  // Everything the system did — answers, messages, receipts, prices, listings —
+  // each with the page of Mercado Livre where it can be checked.
+  state.act = { entries: [], have: [], today: '', days: 0, at: 0, seq: 0, shown: 300 };
+  state.regTab = 'acts';
+  const ACT_KIND = {
+    q_ans: ['❓', 'Pergunta respondida no anúncio'], chat_ans: ['💬', 'Mensagem respondida na venda'],
+    pass: ['🙋', 'Passou para você'], late: ['⏱', 'Resposta da IA fora do prazo — não enviada'],
+    msg: ['✉️', 'Mensagem automática'], receipt: ['📄', 'Recibo enviado'],
+    confirm: ['✔️', 'Venda confirmada (entrega + qualificação positiva)'], price: ['🏷', 'Preço alterado'],
+    item: ['🛠', 'Anúncio alterado'], item_new: ['🆕', 'Anúncio criado'], broadcast: ['📢', 'Broadcast enviado'],
+  };
+  const ACT_GROUP = { answers: ['q_ans', 'chat_ans'], items: ['item', 'item_new'], pass: ['pass', 'late'] };
+  const ACT_BY = {
+    ia: ['🤖', 'A IA, sozinha'], auto: ['⚙️', 'Automático'], painel: ['👤', 'Você, pelo painel'], tg: ['👤', 'Você, pelo Telegram'],
+    ia_tg: ['🤖', 'Sugestão da IA aprovada por você no Telegram'], ia_painel: ['🤖', 'Sugestão da IA enviada por você no painel'],
+  };
+  const foldText = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const actWhoMatch = (e, who) => !who || (who === 'ia' ? /^ia/.test(e.by) : who === 'you' ? ['painel', 'tg', 'ia_tg', 'ia_painel'].includes(e.by) : e.by === who);
+  const mlSaleUrl = id => `https://www.mercadolivre.com.br/vendas/${encodeURIComponent(id)}/detalhe`;
+  const actDayOf = t => new Date(Number(t) - 3 * 3600000).toISOString().slice(0, 10);
+  const actDayBack = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+  // the page of Mercado Livre where this can be checked
+  function actLinks(e) {
+    const L = [];
+    const sale = String(e.pack || e.order || '').split(/[,\s]+/)[0];
+    const item = /^MLB\d+$/i.test(e.item || '') ? String(e.item).toUpperCase() : '';
+    const itemHref = /^https:\/\/\S+$/.test(e.link || '') ? e.link : item ? itemUrl(item) : '';
+    const onItem = e.k === 'q_ans' || ((e.k === 'pass' || e.k === 'late') && e.kind === 'question');
+    if (onItem && itemHref) L.push(['Ver a pergunta no anúncio ↗', itemHref, 'A resposta publicada aparece em "Perguntas e respostas", na página do anúncio']);
+    else if (/^\d{6,}$/.test(sale) && ['chat_ans', 'msg', 'receipt', 'confirm', 'broadcast', 'pass', 'late'].includes(e.k))
+      L.push(['Ver a venda no Mercado Livre ↗', mlSaleUrl(sale), 'No detalhe da venda ficam as mensagens trocadas com o comprador']);
+    if (!onItem && itemHref && ['price', 'item', 'item_new', 'chat_ans', 'pass'].includes(e.k)) L.push(['Ver o anúncio ↗', itemHref, '']);
+    return L;
+  }
+  function actLines(e) {
+    const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+    const L = [];
+    const q = lbl => e.q ? L.push([lbl, e.q]) : 0;
+    switch (e.k) {
+      case 'q_ans': q('Pergunta'); L.push(['Resposta publicada', e.a || '']); break;
+      case 'chat_ans': q('Comprador escreveu'); L.push(['Resposta enviada', e.a || '']); if (e.note) L.push(['Obs.', e.note]); break;
+      case 'pass':
+        q(e.kind === 'question' ? 'Pergunta' : 'Comprador escreveu');
+        if (e.sug) L.push(['Sugestão da IA (não enviada)', e.sug]);
+        L.push(['Por quê', e.reason || (e.by === 'auto' ? 'a IA está desligada para este tipo de mensagem' : 'a IA preferiu não responder sozinha')]);
+        L.push(['Onde responder', e.tg ? 'avisado no seu Telegram (responda por lá) ou no Mercado Livre' : `no Mercado Livre ou no painel (${e.kind === 'question' ? 'Conversas → Perguntas' : 'Conversas'})`]);
+        break;
+      case 'late': q(e.kind === 'question' ? 'Pergunta' : 'Comprador escreveu'); L.push(['A IA teria respondido', e.a || '(vazio)']); L.push(['Por quê não foi', 'chegou depois de 3 minutos — a pergunta já tinha passado para você']); break;
+      case 'msg': case 'broadcast': L.push(['Texto enviado', e.text || '']); break;
+      case 'receipt': if (e.q) L.push(['Pedido do comprador', e.q]); if (e.value) L.push(['Valor no recibo', e.value]); break;
+      case 'confirm': L.push(['O que foi feito', 'a venda foi marcada como entregue, com qualificação positiva ao comprador']); break;
+      case 'price': L.push(['Preço', `${e.from ? `${brl(e.from)} → ` : ''}${brl(e.price)}`]); if (e.src && e.by === 'auto') L.push(['Origem', e.src]); break;
+      case 'item': L.push(['O que mudou', e.what || '']); break;
+      case 'item_new': L.push(['Anúncio', [e.what, e.lt, e.price ? brl(e.price) : '', e.acc ? `na ${e.acc}` : ''].filter(Boolean).join(' · ')]); break;
+    }
+    return L;
+  }
+  const actContext = e => [e.buyer, e.order ? `pedido ${e.order}` : '', e.title || e.item || '', e.k === 'msg' && e.total ? `mensagem ${e.n} de ${e.total}` : '']
+    .filter(Boolean).join(' · ');
+  function regTab(name) {
+    state.regTab = name === 'tech' ? 'tech' : 'acts';
+    $$('[data-reg-tab]').forEach(b => { const on = b.dataset.regTab === state.regTab; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+    $('reg-acts')?.classList.toggle('hidden', state.regTab !== 'acts');
+    $('reg-tech')?.classList.toggle('hidden', state.regTab !== 'tech');
+    regInit();
+  }
+  function regInit() {
+    if (state.regTab === 'tech') { loadFullLogs(); return; }
+    clearTimeout(state.logTimer);
+    if (Date.now() - state.act.at > 60000 || !state.act.days) actLoad(false); else actRender();
+  }
+  // loads the chosen period 7 days at a time (newest first), drawing as it goes.
+  // Once the period is on screen, the refresh asks only for today (a small
+  // request every minute instead of the whole period).
+  async function actLoad(full = true) {
+    const want = Number($('act-period')?.value) || 7, seq = ++state.act.seq;
+    const box = $('act-list'); if (!box) return;
+    const today = actDayOf(Date.now());
+    const quick = !full && state.act.days >= want && state.act.today === today;
+    const keep = quick ? state.act.entries.filter(e => actDayOf(e.t) < today) : [];
+    if (!quick && (!state.act.entries.length || full)) box.innerHTML = '<div class="muted small act-empty">Carregando o registro…</div>';
+    const got = [], seen = new Set();
+    try {
+      let end = '', loaded = 0;
+      const total = quick ? 1 : want;
+      while (loaded < total) {
+        const n = Math.min(7, total - loaded);
+        const r = await api(`/api/actlog?days=${n}${end ? `&day=${end}` : ''}`);
+        if (seq !== state.act.seq) return; // another period was chosen meanwhile
+        state.act.today = r.today || state.act.today; state.act.have = r.have || state.act.have;
+        for (const e of r.entries || []) if (!seen.has(e.id)) { seen.add(e.id); got.push(e); }
+        const gotDays = (r.days || []).length || n; // a heavy week comes back in smaller pieces
+        loaded += gotDays; end = actDayBack((r.days || [])[gotDays - 1] || actDayBack(end || state.act.today, n - 1), 1);
+        state.act.entries = [...got, ...keep.filter(e => !seen.has(e.id))];
+        if (!quick) state.act.days = loaded;
+        actRender();
+      }
+      state.act.days = want; state.act.at = Date.now();
+    } catch (e) {
+      if (seq === state.act.seq) box.innerHTML = `<div class="small act-empty" style="color: var(--danger-text)">Não consegui carregar o registro: ${esc(e.message)}</div>`;
+      return;
+    }
+    clearTimeout(state.actTimer);
+    state.actTimer = setTimeout(() => { if (state.currentScreen === 'logs' && state.regTab === 'acts' && !document.hidden) actLoad(false); }, 60000);
+  }
+  function actFiltered() {
+    const type = $('act-type')?.value || '', who = $('act-who')?.value || '';
+    const words = foldText($('act-search')?.value || '').split(/\s+/).filter(Boolean);
+    const kinds = type ? (ACT_GROUP[type] || [type]) : null;
+    return state.act.entries.filter(e => (!kinds || kinds.includes(e.k)) && actWhoMatch(e, who)
+      && (!words.length || (h => words.every(w => h.includes(w)))(foldText([e.q, e.a, e.text, e.sug, e.reason, e.buyer, e.order, e.pack, e.item, e.title, e.what, e.qid].filter(Boolean).join(' ')))));
+  }
+  function actSummary() {
+    const box = $('act-summary'); if (!box) return;
+    const c = {}; for (const e of state.act.entries) c[e.k] = (c[e.k] || 0) + 1;
+    const ia = state.act.entries.filter(e => (e.k === 'q_ans' || e.k === 'chat_ans') && e.by === 'ia').length;
+    const per = { 1: 'Hoje', 2: 'Hoje e ontem', 7: 'Últimos 7 dias', 30: 'Últimos 30 dias', 90: 'Últimos 90 dias' }[state.act.days] || `Últimos ${state.act.days} dias`;
+    const parts = [];
+    const ans = (c.q_ans || 0) + (c.chat_ans || 0);
+    if (ans) parts.push(`${ans} resposta(s) a compradores${ia ? ` (${ia} pela IA sozinha)` : ''}`);
+    if (c.pass) parts.push(`${c.pass} passaram para você`);
+    if (c.msg) parts.push(`${c.msg} mensagem(ns) automática(s)`);
+    if (c.receipt) parts.push(`${c.receipt} recibo(s)`);
+    if (c.confirm) parts.push(`${c.confirm} venda(s) confirmada(s)`);
+    if (c.price) parts.push(`${c.price} preço(s) alterado(s)`);
+    if ((c.item || 0) + (c.item_new || 0)) parts.push(`${(c.item || 0) + (c.item_new || 0)} anúncio(s) criados ou alterados`);
+    if (c.broadcast) parts.push(`${c.broadcast} broadcast(s)`);
+    box.textContent = parts.length ? `${per}: ${parts.join(' · ')}.` : '';
+  }
+  function actRender() {
+    const box = $('act-list'); if (!box) return;
+    actSummary();
+    const list = actFiltered();
+    box.innerHTML = '';
+    if (!list.length) {
+      box.appendChild(el('div', { class: 'muted small act-empty' }, state.act.entries.length ? 'Nada com esses filtros.'
+        : 'Nada registrado neste período. O registro começou na versão 6.39 — o que aconteceu antes está no "Log técnico".'));
+      return;
+    }
+    const fmtDay = d => {
+      const lbl = new Date(`${d}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+      return d === state.act.today ? `Hoje — ${lbl}` : d === actDayBack(state.act.today, 1) ? `Ontem — ${lbl}` : lbl.charAt(0).toUpperCase() + lbl.slice(1);
+    };
+    let day = '';
+    for (const e of list.slice(0, state.act.shown)) {
+      const d = actDayOf(e.t);
+      if (d !== day) { day = d; box.appendChild(el('div', { class: 'act-day' }, fmtDay(d))); }
+      const [ico, label] = e.k === 'msg' && e.test ? ['✉️', 'Mensagem de teste enviada'] : e.k === 'msg' && e.tpl ? ['✉️', 'Mensagem de modelo enviada'] : ACT_KIND[e.k] || ['•', e.k];
+      const [wIco, wLbl] = ACT_BY[e.by] || ['•', e.by || ''];
+      const who = e.by === 'ia' || /^ia_/.test(e.by) ? `${wLbl}${e.model ? ` · ${e.model}` : ''}${e.src === 'local_agent' ? ' (no seu computador)' : ''}` : wLbl;
+      const time = new Date(e.t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+      const row = el('div', { class: `act-row k-${e.k} by-${String(e.by || '').replace(/[^a-z_]/g, '')}` });
+      row.appendChild(el('div', { class: 'act-top' }, el('span', { class: 'act-time' }, time), el('span', { class: 'act-kind' }, `${ico} ${label}`),
+        el('span', { class: 'act-who' }, `${wIco} ${who}`)));
+      const ctx = actContext(e); if (ctx) row.appendChild(el('div', { class: 'act-ctx muted small' }, ctx));
+      for (const [k, v] of actLines(e)) row.appendChild(el('div', { class: 'act-line' }, el('span', { class: 'act-lbl' }, `${k}: `), el('span', { class: 'act-val' }, v)));
+      const links = actLinks(e);
+      if (links.length) row.appendChild(el('div', { class: 'act-links' }, ...links.map(([t, href, tip]) => el('a', { href, target: '_blank', rel: 'noopener', class: 'act-link', title: tip || '' }, t))));
+      box.appendChild(row);
+    }
+    if (list.length > state.act.shown) box.appendChild(el('div', { class: 'act-more' }, el('button', { class: 'btn ghost sm', type: 'button',
+      onclick: () => { state.act.shown += 300; actRender(); } }, `Mostrar mais (${list.length - state.act.shown})`)));
+  }
+  function actExport() {
+    const list = actFiltered();
+    if (!list.length) { toast('Nada para exportar com esses filtros', 'warn'); return; }
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const head = ['data', 'hora', 'o que', 'quem', 'comprador', 'pedido', 'anúncio', 'título', 'pergunta ou mensagem do comprador', 'resposta ou texto enviado', 'sugestão da IA', 'motivo / detalhe', 'link para conferir'];
+    const rows = list.map(e => {
+      const dt = new Date(e.t);
+      const links = actLinks(e).map(x => x[1]).join(' ');
+      return [actDayOf(e.t).split('-').reverse().join('/'), dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }),
+        (ACT_KIND[e.k] || [, e.k])[1], (ACT_BY[e.by] || [, e.by])[1] + (e.model ? ` · ${e.model}` : ''), e.buyer, e.order || e.pack, e.item, e.title,
+        e.q, e.a || e.text, e.sug, [e.reason, e.what, e.note, e.k === 'price' ? `${e.from || ''} → ${e.price}` : ''].filter(Boolean).join(' · '), links].map(q).join(',');
+    });
+    const blob = new Blob(['﻿' + [head.map(q).join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `registro-${state.act.today || new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -3197,7 +3419,7 @@
     apply.onclick = async () => {
       if (!await confirm('Mudar o preço', `O anúncio passa de ${catBrl(v.current_price)} para ${catBrl(v.price_to_win)} no Mercado Livre.`, 'Aplicar')) return;
       try {
-        const r = await api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: v.price_to_win } });
+        const r = await api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: v.price_to_win, from: Number(v.current_price) || undefined } });
         p.price = r.price; delete state.catInfo[p.id];
         toast(`Preço atualizado: ${catBrl(r.price)}`, 'ok'); renderProducts();
         catLoad([p.id], true);
@@ -3258,6 +3480,7 @@
       if (q.suggestion) card.appendChild(el('div', { class: 'muted small' }, `🤖 Sugestão da IA${q.reason ? ` (${q.reason})` : ''} — revise e responda:`));
       const ta = el('textarea', { rows: '3', maxlength: '2000', placeholder: 'Sua resposta (fica pública no anúncio — sem links, telefone ou e-mail)' });
       ta.value = q.suggestion || '';
+      let aiText = q.suggestion || '';
       card.appendChild(ta);
       const acts = el('div', { class: 'q-acts' });
       const sug = el('button', { class: 'btn dark sm' }, '✨ Sugerir com IA');
@@ -3265,7 +3488,7 @@
         sug.disabled = true; sug.textContent = 'Pensando…';
         try {
           const r = await api('/api/questions/suggest', { method: 'POST', body: { question_id: q.id } });
-          if (r.reply) ta.value = r.reply; else toast(`A IA não sugeriu: ${r.reason || 'precisa de você'}`, 'warn', 6000);
+          if (r.reply) { ta.value = r.reply; aiText = r.reply; } else toast(`A IA não sugeriu: ${r.reason || 'precisa de você'}`, 'warn', 6000);
         } catch (e) { toast(e.message, 'err', 7000); }
         finally { sug.disabled = false; sug.textContent = '✨ Sugerir com IA'; }
       };
@@ -3275,7 +3498,8 @@
         if (!text) { toast('Escreva a resposta', 'warn'); return; }
         send.disabled = true;
         try {
-          await api('/api/questions/answer', { method: 'POST', body: { question_id: q.id, text } });
+          await api('/api/questions/answer', { method: 'POST', body: { question_id: q.id, text, question_text: q.text, item_id: q.item_id, item_title: q.item_title,
+            from_suggestion: !!aiText.trim() && text === aiText.trim() } });
           toast('Pergunta respondida', 'ok');
           card.remove();
           if (!box.querySelector('.q-card')) renderQuestions([]);
@@ -3695,7 +3919,7 @@
     to = Math.round(Number(to) * 100) / 100;
     if (!(to > 0)) { toast('Digite um preço válido', 'warn'); return false; }
     if (!await confirm('Mudar o preço', `${p.title || p.id}: de ${catBrl(from)} para ${catBrl(to)} no Mercado Livre.`, okLabel)) return false;
-    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: to, ...(force ? { force: true } : {}) } });
+    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: p.id, price: to, from: Number(from) || undefined, ...(force ? { force: true } : {}) } });
     try {
       let r;
       try { r = await send(false); } catch (e) {
@@ -4521,8 +4745,9 @@
         if (!text) { toast('Escreva uma mensagem', 'warn'); return; }
         sendBtn.disabled = true;
         try {
+          const lastBuyer = [...(data.messages || [])].reverse().find(m => m.from !== 'seller')?.text || '';
           await api('/api/inbox/send', { method: 'POST', body: {
-            pack_id: convo.pack_id, buyer_id: convo.buyer_id, text
+            pack_id: convo.pack_id, buyer_id: convo.buyer_id, text, question_text: String(lastBuyer).slice(0, 1000)
           }});
           toast('Mensagem enviada', 'ok');
           openThread(convo);
@@ -7161,7 +7386,7 @@
     if (u) lines.push(`A ${optBrl(to)} sobram ~${optBrl(u.left)} por venda${u.profit != null ? ` (lucro ${optBrl(u.profit)})` : ''}.`);
     if (Math.abs(change) > 15) lines.push('Atenção: mudanças grandes de uma vez podem fazer o Mercado Livre pausar o anúncio por "mudança de preço incomum".');
     if (!await confirm('Mudar o preço no Mercado Livre', lines.join(' '), 'Mudar preço')) return false;
-    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: id, price: to, ...(force ? { force: true } : {}) } });
+    const send = force => api('/api/catalog/apply', { method: 'POST', body: { item_id: id, price: to, from: Number(from) || undefined, ...(force ? { force: true } : {}) } });
     try {
       let r;
       try { r = await send(false); } catch (e) {
