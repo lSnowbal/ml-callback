@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.39.1'; // only the panel changed: the server (worker) is still 6.39
+  const PANEL_VERSION = '6.39.2';
 
   // ─── State ───────────────────────────────────────────────────────
   const state = {
@@ -241,6 +241,12 @@
     safe('wireSearchHandlers', wireSearchHandlers);
     safe('refresh', refresh);
     safe('startPolling', startPolling);
+    safe('registro', regInit);
+    // a new panel published while this tab stays open: checked at start and every 30 min
+    safe('panelUpdate', () => {
+      setTimeout(panelUpdateCheck, 8000);
+      setInterval(() => { if (!document.hidden) panelUpdateCheck(); }, 30 * 60000);
+    });
     safe('accent', () => {
       const savedAccent = localStorage.getItem('mlas_accent');
       if (savedAccent) applyAccent(savedAccent);
@@ -252,6 +258,20 @@
   // The main ones start open; the choice for each block is remembered in this browser.
   const CFG_SECS_KEY = 'mlas_cfg_secs';
   const CFG_OPEN = new Set(['accounts-block', 'ai-block']);
+  state.cfgSecs = {};
+  // opens Configurações on one section (opening it if closed) and puts the cursor on a field
+  function gotoCfg(sec, fieldId) {
+    switchScreen('config');
+    const set = state.cfgSecs[sec], b = document.querySelector(`.screen[data-screen="config"] [data-sec="${sec}"]`);
+    if (set && b?.classList.contains('sec-closed')) set(true);
+    setTimeout(() => {
+      try { b?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* sem rolagem */ }
+      const f = fieldId && $(fieldId); if (f) try { f.focus({ preventScroll: true }); } catch { /* sem foco */ }
+    }, 60);
+  }
+  const taxLine = pct => el('div', { class: 'tax-line muted small' },
+    `Imposto sobre a venda: ${Number(pct) ? `${String(pct).replace('.', ',')}%` : 'não informado'} — `,
+    el('button', { type: 'button', class: 'linklike', onclick: () => gotoCfg('cat-block', 'cat-tax') }, 'mudar em Configurações → Catálogo'));
   function setupConfigSections() {
     const scr = document.querySelector('.screen[data-screen="config"]');
     if (!scr || scr.dataset.secs) return;
@@ -288,6 +308,7 @@
       b.dataset.sec = key;
       const set = open => { b.classList.toggle('sec-closed', !open); btn.setAttribute('aria-expanded', String(open)); syncAll(); };
       secs.push({ b, key, set });
+      state.cfgSecs[key] = set;
       set(key in saved ? !!saved[key] : CFG_OPEN.has(key));
       btn.addEventListener('click', () => { const open = b.classList.contains('sec-closed'); set(open); remember(key, open); });
       // another button of the header (e.g. "+ Adicionar outra conta") opens the block too — not the "?" of the help
@@ -385,14 +406,18 @@
   }
 
   // ─── Theme ──────────────────────────────────────────────────────
+  // the only theme switch (v6.39.2): it says what it turns on
   function setupTheme() {
-    const saved = localStorage.getItem('mlas_theme') || 'dark';
+    const label = t => { const b = $('theme-toggle'); if (b) b.textContent = t === 'dark' ? '☀ Tema claro' : '🌙 Tema escuro'; };
+    const saved = localStorage.getItem('mlas_theme') === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', saved);
+    label(saved);
     bind('theme-toggle', 'click', () => {
       const cur = document.documentElement.getAttribute('data-theme');
       const next = cur === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('mlas_theme', next);
+      try { localStorage.setItem('mlas_theme', next); } catch { /* modo privado */ }
+      label(next);
     });
   }
 
@@ -423,7 +448,7 @@
       if (name === 'fila') loadQueue();
       if (name === 'conversas') { loadInbox(); loadQuestions(); }
       if (name === 'clonar') initCloneSection();
-      if (name === 'logs') regInit();
+      if (name === 'dashboard') regInit();
       if (name === 'chaves') initKeysScreen();
       if (name === 'criar') initCreate();
       if (name === 'catalogo') initCatalogScreen();
@@ -462,21 +487,19 @@
     bind('btn-prod-csv-export', 'click', exportProductsCSV);
     bind('btn-prod-csv-import', 'click', () => $('prod-csv-file')?.click());
     bind('prod-csv-file', 'change', e => { const f = e.target.files?.[0]; if (f) importProductsCSV(f); e.target.value = ''; });
-    bind('btn-log-refresh', 'click', loadFullLogs);
     $$('[data-reg-tab]').forEach(b => b.addEventListener('click', () => regTab(b.dataset.regTab)));
     bind('btn-act-refresh', 'click', () => actLoad(true));
     bind('btn-act-export', 'click', actExport);
     bind('act-period', 'change', () => actLoad(true));
     ['act-type', 'act-who'].forEach(id => bind(id, 'change', actRender));
     bind('act-search', 'input', () => { clearTimeout(state.actSearchT); state.actSearchT = setTimeout(actRender, 200); });
-    // back to a tab left open on the Registro: bring it up to date
+    // back to a tab left open on the Dashboard: bring the Registro up to date
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && state.currentScreen === 'logs' && state.regTab === 'acts' && Date.now() - state.act.at > 60000) actLoad(false);
+      if (!document.hidden && state.currentScreen === 'dashboard' && state.regTab === 'acts' && Date.now() - state.act.at > 60000) actLoad(false);
     });
     bind('btn-log-export', 'click', exportLogs);
     bind('log-search', 'input', renderFullLogs);
     bind('log-filter', 'change', renderFullLogs);
-    bind('log-autorefresh', 'change', e => { if (e.target.checked) loadFullLogs(); else clearTimeout(state.logTimer); });
     bind('prod-search', 'input', renderProducts);
     bind('prod-filter', 'change', renderProducts);
     bind('prod-selectall', 'change', e => {
@@ -525,6 +548,7 @@
     bind('btn-testsend', 'click', testSend);
     bind('btn-retry', 'click', retryOrder);
     bind('btn-savecreds', 'click', saveCreds);
+    bind('btn-token-fix', 'click', () => gotoCfg('oauth-block', 'btn-oauth-start'));
     // Note: oauth-link was removed from HTML (replaced by integrated OAuth in Settings)
   }
 
@@ -588,6 +612,30 @@
     box.classList.remove('hidden');
   }
 
+  // A panel-only update (same server version) is noticed too: the index.html
+  // published now names another app.js than the one running in this tab (v6.39.2).
+  async function panelUpdateCheck() {
+    if (!/^https?:$/.test(location.protocol) || state.panelUpdateShown) return;
+    const cur = (document.querySelector('script[src*="app.js"]')?.getAttribute('src') || '').match(/[?&]v=([\w.-]+)/)?.[1];
+    if (!cur) return;
+    let html = '';
+    try {
+      const r = await fetch(`${location.pathname}?u=${Date.now()}`, { cache: 'no-store' });
+      if (!r.ok) return;
+      html = await r.text();
+    } catch { return; } // offline: try again later
+    const pub = html.match(/app\.js\?v=([\w.-]+)/)?.[1];
+    if (!pub || pub === cur) return;
+    const box = $('panel-update');
+    if (!box) return;
+    state.panelUpdateShown = true;
+    box.innerHTML = '';
+    box.append(el('span', { class: 'ver-banner-text' }, '🔄 Há uma versão nova do painel publicada. ', el('b', {}, 'Recarregue para usar.')),
+      el('button', { class: 'btn blue sm', type: 'button', onclick: () => location.replace(`${location.pathname}?r=${Date.now()}`) }, 'Recarregar agora'),
+      el('button', { class: 'icon-btn ver-banner-x', type: 'button', 'aria-label': 'Fechar aviso', title: 'Fechar', onclick: () => box.classList.add('hidden') }, '✕'));
+    box.classList.remove('hidden');
+  }
+
   // Polls every 15 s while the tab is visible and every 60 s in the background
   // (each poll is a Worker request + KV reads on the free plan).
   function startPolling() {
@@ -617,22 +665,11 @@
     const warn = $('token-warning');
     if (warn) warn.classList.toggle('hidden', !s.token_problem);
 
-    // Log
-    const logEl = $('log');
-    const logs = s.logs || [];
-    if (logs.length === 0) {
-      logEl.innerHTML = '<div class="log-empty">Nenhum log ainda. Aguardando atividade…</div>';
-    } else {
-      logEl.innerHTML = '';
-      logs.forEach(line => {
-        const isEvent = /[✅⏭📦🔍💬⚠❌✔🚫🗑]/.test(line);
-        logEl.appendChild(el('div', { class: 'log-line' + (isEvent ? ' event' : '') }, line));
-      });
-    }
+    // Log de atividade (Dashboard → aba ao lado do Registro): comes with every status
+    const logs = Array.isArray(s.logs) ? s.logs : [];
+    const sig = logs.length + '|' + (logs[0] || '') + '|' + (logs[logs.length - 1] || '');
+    if (sig !== state.logSig) { state.logSig = sig; state.fullLogs = logs; renderFullLogs(); }
 
-    // Settings info
-    $('info-status').textContent = s.monitoring ? 'Ativo' : 'Pausado';
-    $('info-token').textContent = s.token_set ? 'Sim' : 'Não';
   }
 
   async function toggleMonitoring(on) {
@@ -782,18 +819,24 @@
 
   async function editProduct(p) {
     $('modal-title').textContent = 'Configurar Produto';
-    const pool = (p.key_mode || 'fixed') !== 'fixed';
+    // the key is set in one place only — the Chaves screen (v6.39.2); here it is just shown
+    const mode = p.key_mode || 'fixed';
+    const keyNow = mode === 'pool' ? 'Estoque de chaves — uma diferente por venda'
+      : mode === 'rotate' ? 'Rotativa — troca sozinha depois de um período ou de algumas vendas'
+      : p.product_key ? `🔑 ${p.product_key}` : 'Nenhuma chave definida';
     $('modal-body').innerHTML = `
       <div class="muted small" style="margin-bottom:12px">${esc(p.title || p.id)}</div>
       <div class="form-grid">
-        <label data-help="A chave que entra no lugar de {key} nas mensagens automáticas — a mesma em toda venda. Para uma chave diferente por venda, use a tela Chaves (modo Estoque).">Chave/Serial <span class="muted small">(usada na variável {key})</span><input id="m-key" value="${esc(p.product_key || '')}" placeholder="Ex: ABC123-XYZ" ${pool ? 'disabled' : ''}></label>
-        ${pool ? '<div class="muted small">Este anúncio usa estoque de chaves — configure em <strong>Chaves</strong>.</div>' : ''}
+        <div class="m-key-ro"><span class="m-key-lbl" data-help="A chave que entra no lugar de {key} nas mensagens automáticas. Ela é definida na tela Chaves: fixa (a mesma em toda venda), rotativa ou estoque (uma diferente por venda).">Chave/Serial <span class="muted small">(usada na variável {key})</span></span>
+          <div class="m-key-row"><span class="m-key-val${mode === 'fixed' && !p.product_key ? ' muted' : ''}" id="m-key-val"></span><button type="button" class="btn dark sm" id="m-key-go">${mode === 'fixed' && !p.product_key ? 'Definir' : 'Mudar'} na tela Chaves</button></div></div>
         <label data-help="Quantidade disponível no anúncio do Mercado Livre. Mudar aqui e salvar muda o estoque do anúncio lá.">Estoque atual<input id="m-stock" type="number" value="${typeof p.available_quantity === 'number' ? p.available_quantity : 0}" min="0"></label>
         <label data-help="Tempo de espera entre uma mensagem automática e a próxima da mesma venda. O sistema sorteia um valor entre o mínimo e o máximo, para não parecer robô.">Intervalo mínimo entre mensagens (segundos)<input type="number" id="m-min" value="${Number(p.delay_min) || 15}" min="0"></label>
         <label>Intervalo máximo entre mensagens (segundos)<input type="number" id="m-max" value="${Number(p.delay_max) || 45}" min="0"></label>
         <div class="muted small">As mensagens saem no ciclo de 1 minuto do sistema: intervalos menores que 60 s viram ~1 minuto.</div>
       </div>
     `;
+    $('m-key-val').textContent = keyNow; // as text: a key can hold any character
+    $('m-key-go').onclick = () => { $('modal').classList.add('hidden'); openKeysFor(p.id); };
     $('modal-actions').innerHTML = '';
     const cancel = el('button', { class: 'btn ghost', onclick: () => $('modal').classList.add('hidden') }, 'Cancelar');
     const save = el('button', { class: 'btn blue', onclick: async () => {
@@ -801,7 +844,6 @@
       const data = { item_id: p.id, title: p.title || '',
         delay_min: parseInt($('m-min').value) || 15,
         delay_max: parseInt($('m-max').value) || 45 };
-      if (!pool) data.product_key = $('m-key').value.trim();
       save.disabled = true; save.textContent = 'Salvando…';
       try {
         await api('/api/product', { method: 'POST', body: data });
@@ -1365,21 +1407,21 @@
   }
 
   // ─── Settings & Stats ───────────────────────────────────────────
+  // Autorização do Mercado Livre → Avançado. The Client ID and Secret are the
+  // same fields as the authorization above (one place for them, v6.39.2).
   async function saveCreds() {
     const body = {};
-    ['access','refresh','cid','cs','seller'].forEach(k => {
-      const v = $('cfg-' + k).value.trim();
-      if (v) {
-        const map = { access: 'access_token', refresh: 'refresh_token', cid: 'client_id', cs: 'client_secret', seller: 'seller_id' };
-        body[map[k]] = v;
-      }
-    });
+    const fields = { 'cfg-access': 'access_token', 'cfg-refresh': 'refresh_token', 'cfg-seller': 'seller_id', 'oauth-cid': 'client_id', 'oauth-cs': 'client_secret' };
+    for (const [id, key] of Object.entries(fields)) { const v = ($(id)?.value || '').trim(); if (v) body[key] = v; }
     if (Object.keys(body).length === 0) { toast('Preencha pelo menos um campo', 'warn'); return; }
+    if (body.client_id && !/^\d+$/.test(body.client_id)) { toast('O Client ID tem só números', 'warn'); return; }
+    if (body.seller_id && !/^\d+$/.test(body.seller_id)) { toast('O Seller ID tem só números', 'warn'); return; }
     try {
       await api('/api/setup', { method: 'POST', body });
       toast('Credenciais salvas no Worker', 'ok');
-      ['access','refresh','cs'].forEach(k => $('cfg-' + k).value = '');
+      ['cfg-access', 'cfg-refresh', 'oauth-cs'].forEach(id => { if ($(id)) $(id).value = ''; });
       refresh();
+      loadAccounts();
     } catch (e) { toast(e.message, 'err'); }
   }
 
@@ -1411,7 +1453,7 @@
     if ($('info-worker')) $('info-worker').textContent = state.worker;
     try {
       const ping = await fetch(state.worker.replace(/\/$/, '') + '/ping').then(r => r.json());
-      const mm = v => String(v || '').split('.').slice(0, 2).join('.'); // 6.39.1 is a panel fix for the 6.39 server
+      const mm = v => String(v || '').split('.').slice(0, 2).join('.'); // 6.39.x: small fixes of the same version
       if ($('info-version')) $('info-version').textContent = 'v' + (ping.v || '?') + (mm(ping.v) === mm(PANEL_VERSION) ? '' : ` (painel v${PANEL_VERSION} — atualize os dois juntos)`);
     } catch { if ($('info-version')) $('info-version').textContent = '—'; }
     if ($('info-panel')) $('info-panel').textContent = 'v' + PANEL_VERSION;
@@ -1430,7 +1472,7 @@
       const valid = /^TG-[A-Za-z0-9-]{10,200}$/.test(code);
       const body = el('div');
       body.appendChild(el('p', {}, valid
-        ? 'O Mercado Livre devolveu um código de autorização, mas a autorização não foi iniciada por este painel. Para concluir, vá em Configurações → OAuth Mercado Livre e clique em "Iniciar autorização".'
+        ? 'O Mercado Livre devolveu um código de autorização, mas a autorização não foi iniciada por este painel. Para concluir, vá em Configurações → Autorização do Mercado Livre e clique em "Iniciar autorização".'
         : 'O endereço contém um código que não parece vir do Mercado Livre. Ele foi ignorado.'));
       if (valid) {
         body.appendChild(el('p', { style: 'background:var(--surface-2);padding:10px;border-radius:8px;font-family:monospace;word-break:break-all;font-size:11px' }, code));
@@ -2117,6 +2159,7 @@
     // a server before v6.37 answers with the list only
     const list = Array.isArray(d) ? d : (d.accounts || []), cur = Array.isArray(d) ? null : (d.current || null);
     state.accounts = list; state.accountsCur = cur;
+    oauthAppHint(cur);
     cont.innerHTML = '';
     if (cur?.seller_id && !cur.saved) cont.appendChild(el('div', { class: 'acc-note small' },
       `A conta conectada agora (ID ${cur.seller_id}) ainda não está na lista. `, el('button', { class: 'btn dark sm', type: 'button', onclick: saveCurrentAccount }, 'Salvar com um nome')));
@@ -2149,6 +2192,16 @@
     if (!name || name === a.name) return;
     try { await api('/api/accounts/rename', { method: 'POST', body: { id: a.id, name } }); loadAccounts(); }
     catch (e) { toast(e.message, 'err'); }
+  }
+  // the authorization fields say whether the server already has the app
+  function oauthAppHint(cur) {
+    const saved = !!cur?.has_app, cid = $('oauth-cid'), cs = $('oauth-cs'), note = $('oauth-app-note');
+    if (cid) cid.placeholder = saved ? 'Aplicativo salvo — deixe em branco' : 'Ex: 8667328126564277';
+    if (cs) cs.placeholder = saved ? 'Aplicativo salvo — deixe em branco' : 'Cole o Client Secret do DevCenter';
+    if (note) note.textContent = saved ? 'O aplicativo do DevCenter já está salvo: deixe o Client ID e o Client Secret em branco (preencha só para trocar de aplicativo).'
+      : 'Na primeira vez, informe o Client ID e o Client Secret do seu aplicativo no DevCenter.';
+    const ru = $('oauth-ru');
+    if (ru && cur?.redirect_uri && !localStorage.getItem('mlas_oauth_ru') && (!ru.value || ru.value === defaultRedirectUri())) ru.value = cur.redirect_uri;
   }
   // "+ Adicionar outra conta": a one-time link (15 min) to open in a private
   // window, where you log in with the other Mercado Livre account. The new
@@ -2262,7 +2315,6 @@
         }
       }
       cont.innerHTML = `
-        <div><span class="muted">Versão Worker:</span> v${esc(h.version)}</div>
         <div><span class="muted">Monitoramento:</span> ${fmt(h.monitoring)} ${h.monitoring ? 'Ativo' : (h.vacation_active ? 'Em férias' : 'Pausado')}</div>
         <div><span class="muted">Token:</span> ${fmt(h.token_set && !h.token_problem)} ${!h.token_set ? 'Ausente' : h.token_problem ? 'Renovação falhando — refaça a autorização' : 'OK'}</div>
         <div><span class="muted" data-help="Com o Client ID e o Client Secret salvos, o acesso à sua conta (token) é renovado sozinho antes de vencer, sem você precisar autorizar de novo.">Auto-renovação:</span> ${fmt(h.auto_refresh_ready)} ${h.auto_refresh_ready ? 'Pronta' : 'Faltando credenciais'}</div>
@@ -2450,13 +2502,6 @@
       toast('Notificação de teste enviada', 'ok');
     });
 
-    document.querySelectorAll('[data-theme-set]').forEach(b => b.addEventListener('click', () => {
-      const t = b.dataset.themeSet;
-      document.documentElement.setAttribute('data-theme', t);
-      localStorage.setItem('mlas_theme', t);
-      toast(`Tema: ${t === 'dark' ? 'Escuro' : 'Claro'}`, 'ok', 2000);
-    }));
-
     on('btn-backup-export', 'click', async () => {
       try {
         const data = await api('/api/backup/export');
@@ -2495,17 +2540,22 @@
       const cid = $('oauth-cid').value.trim();
       const cs = $('oauth-cs').value.trim();
       const ru = ($('oauth-ru')?.value || '').trim() || defaultRedirectUri();
-      if (!cid || !cs) { toast('Preencha Client ID e Client Secret', 'warn'); return; }
-      if (!/^\d+$/.test(cid)) { toast('O Client ID tem só números', 'warn'); return; }
+      // blank Client ID and Secret: the app already saved in the server (v6.39.2)
+      const saved = !!state.accountsCur?.has_app;
+      if ((!cid || !cs) && !(saved && !cid && !cs)) { toast(saved ? 'Preencha o Client ID e o Client Secret juntos — ou deixe os dois em branco para usar o aplicativo salvo' : 'Preencha Client ID e Client Secret', 'warn', 7000); return; }
+      if (cid && !/^\d+$/.test(cid)) { toast('O Client ID tem só números', 'warn'); return; }
       if (!/^https:\/\//.test(ru)) { toast('A Redirect URI precisa começar com https://', 'warn'); return; }
       localStorage.setItem('mlas_oauth_ru', ru);
       // v6.37: the server keeps the app for 15 minutes under a one-time "state"
       try {
-        const r = await api('/api/oauth/start', { method: 'POST', body: { client_id: cid, client_secret: cs, redirect_uri: ru } });
+        const r = await api('/api/oauth/start', { method: 'POST', body: cid ? { client_id: cid, client_secret: cs, redirect_uri: ru } : { redirect_uri: ru } });
         try { sessionStorage.setItem('mlas_oauth_add', '1'); } catch {}
         window.location.href = r.url;
         return;
-      } catch (e) { if (!/404|not found/i.test(e.message)) { toast(e.message, 'err', 8000); return; } }
+      } catch (e) {
+        if (e.data?.error === 'need_app') { toast('Preencha o Client ID e o Client Secret do seu aplicativo no DevCenter', 'warn', 7000); $('oauth-cid')?.focus(); return; }
+        if (!/404|not found/i.test(e.message) || !cid) { toast(e.message, 'err', 8000); return; }
+      }
       // a server before v6.37: the secret stays only in this tab until the code comes back
       sessionStorage.setItem('mlas_oauth_pending', JSON.stringify({ cid, cs, ru }));
       const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${encodeURIComponent(cid)}&redirect_uri=${encodeURIComponent(ru)}&scope=offline_access+read+write`;
@@ -2550,7 +2600,6 @@
     on('rc-sig-file', 'change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) rcPickSignature(f); });
     on('btn-rc-sig-del', 'click', rcRemoveSignature);
     on('btn-rc-test-pdf', 'click', () => { const id = ($('rc-test-order')?.value || '').replace(/\D/g, ''); if (!id) { toast('Digite o número do pedido', 'warn'); return; } rcPreview(id); });
-    on('btn-rc-test-send', 'click', rcSendTest);
     on('rc-message', 'input', rcCount);
     ['rc-body', 'rc-message', 'rc-title', 'rc-signer', 'rc-file'].forEach(id => on(id, 'focus', () => { state.rcFocus = id; }));
     // catálogo
@@ -2799,50 +2848,47 @@
     } catch (e) { toast(e.message, 'err'); }
   }
 
-  // ════════════ LOGS ════════════
+  // ════════════ LOG DE ATIVIDADE (Dashboard) ════════════
+  // The lines come with /api/status, every poll — no request of its own.
   state.fullLogs = [];
-
-  async function loadFullLogs() {
-    const box = $('log-full');
-    if (!box) return;
-    try {
-      const st = await api('/api/status');
-      state.fullLogs = st.logs || [];
-      renderFullLogs();
-      if ($('log-autorefresh')?.checked && state.currentScreen === 'logs' && state.regTab === 'tech') {
-        clearTimeout(state.logTimer);
-        state.logTimer = setTimeout(loadFullLogs, 15000);
-      }
-    } catch (e) {
-      box.innerHTML = `<div class="muted small" style="color: var(--danger-text)">Erro: ${esc(e.message)}</div>`;
-    }
-  }
-
-  function renderFullLogs() {
-    const box = $('log-full');
-    if (!box) return;
+  state.logSig = '';
+  const LOG_EVENT = /[✅⏭📦🔍💬⚠❌✔🚫🗑]/u; // "u": without it any emoji (💓 too) matched by half
+  function filteredLogs() {
     const q = ($('log-search')?.value || '').toLowerCase();
     const f = $('log-filter')?.value || '';
     let lines = state.fullLogs;
     if (q) lines = lines.filter(l => String(l).toLowerCase().includes(q));
-    if (f) { const re = new RegExp(f); lines = lines.filter(l => re.test(String(l))); }
+    if (f) {
+      const not = f.startsWith('!'), re = new RegExp(not ? f.slice(1) : f, 'u');
+      lines = lines.filter(l => re.test(String(l)) !== not);
+    }
+    return lines;
+  }
+  function renderFullLogs() {
+    const box = $('log-full');
+    if (!box) return;
+    const lines = filteredLogs();
     const cnt = $('log-count');
-    if (cnt) cnt.textContent = `${lines.length} de ${state.fullLogs.length} linha(s)`;
+    if (cnt) cnt.textContent = state.fullLogs.length ? `${lines.length} de ${state.fullLogs.length} linha(s)` : '';
+    const top = box.scrollTop;
     box.innerHTML = '';
     if (!lines.length) {
-      box.innerHTML = '<div class="muted small" style="padding:16px;text-align:center">Nada encontrado.</div>';
+      box.appendChild(el('div', { class: 'log-empty' }, state.fullLogs.length ? 'Nada encontrado.' : 'Nenhum log ainda. Aguardando atividade…'));
       return;
     }
-    lines.forEach(l => box.appendChild(el('div', { class: 'log-line' }, l)));
+    const frag = document.createDocumentFragment();
+    lines.forEach(l => frag.appendChild(el('div', { class: 'log-line' + (LOG_EVENT.test(l) ? ' event' : '') }, l)));
+    box.appendChild(frag);
+    box.scrollTop = top; // a new poll does not throw you back to the top
   }
 
   function exportLogs() {
-    const q = ($('log-search')?.value || '').toLowerCase();
-    const lines = q ? state.fullLogs.filter(l => String(l).toLowerCase().includes(q)) : state.fullLogs;
+    const lines = filteredLogs();
+    if (!lines.length) { toast('Nada para exportar', 'warn'); return; }
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `ml-sender-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `ml-sender-log-${new Date().toISOString().slice(0, 10)}.txt`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -2851,7 +2897,7 @@
   // Everything the system did — answers, messages, receipts, prices, listings —
   // each with the page of Mercado Livre where it can be checked.
   state.act = { entries: [], have: [], today: '', days: 0, at: 0, seq: 0, shown: 300 };
-  state.regTab = 'acts';
+  state.regTab = (() => { try { return localStorage.getItem('mlas_reg_tab') === 'tech' ? 'tech' : 'acts'; } catch { return 'acts'; } })();
   const ACT_KIND = {
     q_ans: ['❓', 'Pergunta respondida no anúncio'], chat_ans: ['💬', 'Mensagem respondida na venda'],
     pass: ['🙋', 'Passou para você'], late: ['⏱', 'Resposta da IA fora do prazo — não enviada'],
@@ -2907,16 +2953,17 @@
   }
   const actContext = e => [e.buyer, e.order ? `pedido ${e.order}` : '', e.title || e.item || '', e.k === 'msg' && e.total ? `mensagem ${e.n} de ${e.total}` : '']
     .filter(Boolean).join(' · ');
+  // Dashboard: [Registro | Log de atividade]. The tab chosen is remembered in this browser.
   function regTab(name) {
     state.regTab = name === 'tech' ? 'tech' : 'acts';
-    $$('[data-reg-tab]').forEach(b => { const on = b.dataset.regTab === state.regTab; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
-    $('reg-acts')?.classList.toggle('hidden', state.regTab !== 'acts');
-    $('reg-tech')?.classList.toggle('hidden', state.regTab !== 'tech');
+    try { localStorage.setItem('mlas_reg_tab', state.regTab); } catch { /* modo privado */ }
     regInit();
   }
   function regInit() {
-    if (state.regTab === 'tech') { loadFullLogs(); return; }
-    clearTimeout(state.logTimer);
+    $$('[data-reg-tab]').forEach(b => { const on = b.dataset.regTab === state.regTab; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+    $('reg-acts')?.classList.toggle('hidden', state.regTab !== 'acts');
+    $('reg-tech')?.classList.toggle('hidden', state.regTab !== 'tech');
+    if (state.regTab === 'tech') { renderFullLogs(); return; }
     if (Date.now() - state.act.at > 60000 || !state.act.days) actLoad(false); else actRender();
   }
   // loads the chosen period 7 days at a time (newest first), drawing as it goes.
@@ -2951,7 +2998,7 @@
       return;
     }
     clearTimeout(state.actTimer);
-    state.actTimer = setTimeout(() => { if (state.currentScreen === 'logs' && state.regTab === 'acts' && !document.hidden) actLoad(false); }, 60000);
+    state.actTimer = setTimeout(() => { if (state.currentScreen === 'dashboard' && state.regTab === 'acts' && !document.hidden) actLoad(false); }, 60000);
   }
   function actFiltered() {
     const type = $('act-type')?.value || '', who = $('act-who')?.value || '';
@@ -2984,7 +3031,7 @@
     box.innerHTML = '';
     if (!list.length) {
       box.appendChild(el('div', { class: 'muted small act-empty' }, state.act.entries.length ? 'Nada com esses filtros.'
-        : 'Nada registrado neste período. O registro começou na versão 6.39 — o que aconteceu antes está no "Log técnico".'));
+        : 'Nada registrado neste período. O registro começou na versão 6.39 — o que aconteceu antes está na aba "Log de atividade", ao lado.'));
       return;
     }
     const fmtDay = d => {
@@ -3145,7 +3192,7 @@
     ['receipt', 'Recibo enviado (ou que não deu para enviar)', 'Avisa quando um recibo saiu sozinho, ou quando o comprador pediu e não deu para mandar.'],
     ['catalog', 'Catálogo: perdeu o 1º lugar / preço ajustado', 'Quando um anúncio seu de catálogo perde o 1º lugar (com botão para aplicar o preço) ou quando o preço foi ajustado sozinho.'],
     ['claim', 'Reclamação aberta', 'Quando um comprador abre reclamação. As mensagens automáticas daquela venda param na hora.'],
-    ['token_fail', 'Falha ao renovar token', 'Quando o sistema não consegue renovar o acesso à sua conta do Mercado Livre. Se continuar, refaça a autorização em Configurações → OAuth.'],
+    ['token_fail', 'Falha ao renovar token', 'Quando o sistema não consegue renovar o acesso à sua conta do Mercado Livre. Se continuar, refaça a autorização em Configurações → Autorização do Mercado Livre.'],
     ['rate_limit', 'Rate limit do ML', 'Quando o Mercado Livre pede uma pausa por excesso de pedidos ao sistema. Os envios esperam alguns minutos e voltam sozinhos.'],
     ['recovered', 'Pedido recuperado', 'Quando uma venda que não chegou pelo aviso do Mercado Livre é encontrada na conferência a cada 10 minutos e entra na fila.'],
     ['key_low', 'Estoque de chaves baixo', 'Quando as chaves de um anúncio estão acabando, acabaram ou faltou chave para uma venda (o anúncio em modo Estoque é pausado).'],
@@ -3282,16 +3329,6 @@
       if (out) out.textContent = r.message ? `Mensagem que vai junto: “${r.message}”` : '';
     } catch (e) { if (out) out.textContent = ''; toast(e.message, 'err', 7000); }
   }
-  async function rcSendTest() {
-    const id = ($('rc-test-order')?.value || '').replace(/\D/g, '');
-    if (!id) { toast('Digite o número do pedido', 'warn'); return; }
-    if (!await confirm('Enviar recibo', `O recibo do pedido ${id} vai para o comprador, no chat do Mercado Livre, com a mensagem padrão. O que está nesta tela é salvo antes.`, 'Enviar')) return;
-    if (!await rcSave(true)) return;
-    try {
-      const r = await api('/api/receipt/send', { method: 'POST', body: { order_id: id } });
-      toast(`Recibo enviado (pedido ${r.sent.join(', ')})`, 'ok', 5000);
-    } catch (e) { toast(e.message, 'err', 8000); }
-  }
   async function rcReset() {
     const d = state.rc?.defaults;
     if (!d) return;
@@ -3394,6 +3431,11 @@
         cooldown_min: Number($('cat-cooldown')?.value) || 30, max_drop_pct: Number($('cat-maxdrop')?.value) || 10,
         tax_pct: Number(String($('cat-tax')?.value || '').replace(',', '.')) || 0 } });
       state.catCfg = r.config;
+      // the only place to change the tax: the Catálogo and the Otimizador use it in the profit
+      const tax = Number(r.config?.tax_pct) || 0;
+      for (const c of Object.values(state.catProd)) if (c.v) c.v.tax_pct = tax;
+      if (state.opt?.cfg) state.opt.cfg.tax_pct = tax;
+      for (const d of Object.values(state.opt?.det || {})) if (d.econ) d.econ.tax_pct = tax;
       toast('Catálogo salvo', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -4402,16 +4444,14 @@
     const box = el('div', { class: 'cat-cost' });
     const num = x => Number(String(x).replace(',', '.')) || 0;
     const cost = el('input', { type: 'number', min: '0', step: '0.01', placeholder: 'Ex.: 520,00', value: mi.cost ? String(mi.cost) : '' });
-    const tax = el('input', { type: 'number', min: '0', max: '50', step: '0.1', placeholder: 'Ex.: 6', value: v.tax_pct ? String(v.tax_pct) : '' });
     const save = el('button', { class: 'btn ghost sm' }, 'Salvar e recalcular');
     save.onclick = async () => {
       save.disabled = true;
       try {
         await api('/api/product', { method: 'POST', body: { item_id: mi.item_id, cat_cost: cost.value === '' ? '' : num(cost.value) } });
-        if (num(tax.value) !== (Number(v.tax_pct) || 0)) await api('/api/catalog/config', { method: 'POST', body: { tax_pct: num(tax.value) } });
-        mi.cost = num(cost.value); v.tax_pct = num(tax.value);
-        // the lists open in the cards use the same cost and tax
-        for (const c of Object.values(state.catProd)) if (c.v) { c.v.tax_pct = v.tax_pct; (c.v.mine || []).forEach(m => { if (m.item_id === mi.item_id) m.cost = mi.cost; }); }
+        mi.cost = num(cost.value);
+        // the lists open in the cards use the same cost
+        for (const c of Object.values(state.catProd)) if (c.v) (c.v.mine || []).forEach(m => { if (m.item_id === mi.item_id) m.cost = mi.cost; });
         (mi.scenarios || []).forEach(s => { s.profit = s.net != null && mi.cost > 0 ? Math.round((s.net - mi.cost - s.price * v.tax_pct / 100) * 100) / 100 : null; });
         const p = state.products.find(x => x.id === mi.item_id); if (p) p.cat_cost = mi.cost;
         toast('Custo salvo', 'ok');
@@ -4420,7 +4460,7 @@
       } catch (e) { toast(e.message, 'err'); save.disabled = false; }
     };
     box.append(el('div', { class: 'cat-scen-title' }, 'Para ver o lucro (opcional)'),
-      el('div', { class: 'cat-cost-row' }, el('label', {}, 'Custo do produto (R$)', cost), el('label', {}, 'Imposto sobre a venda (%) — vale para todos os anúncios', tax), save));
+      el('div', { class: 'cat-cost-row' }, el('label', {}, 'Custo do produto (R$)', cost), save), taxLine(v.tax_pct));
     return box;
   }
   // AI analysis: right away with a cloud AI; with the agent on your PC it comes in a few minutes
@@ -4472,6 +4512,17 @@
   // ════════════ CHAVES DE PRODUTO ════════════
   state.keysItem = null;
 
+  // Produtos → ⚙ → "Mudar na tela Chaves": opens it on this listing
+  function openKeysFor(itemId) {
+    state.keysItem = itemId;
+    const sel = $('keys-product');
+    if (sel && sel.options.length && ![...sel.options].some(o => o.value === itemId)) {
+      const p = state.products.find(x => x.id === itemId);
+      sel.appendChild(el('option', { value: itemId }, (p?.title || itemId).slice(0, 60)));
+    }
+    switchScreen('chaves');
+    setTimeout(() => { const f = $('keys-mode')?.value === 'fixed' ? $('keys-fixed') : $('keys-mode'); try { f?.focus({ preventScroll: true }); } catch { /* sem foco */ } }, 300);
+  }
   async function initKeysScreen() {
     const sel = $('keys-product');
     if (!sel) return;
@@ -4562,16 +4613,22 @@
   async function saveKeysMode() {
     const itemId = $('keys-product')?.value;
     if (!itemId) return;
+    const key = ($('keys-fixed')?.value || '').trim();
+    const body = { item_id: itemId, mode: $('keys-mode')?.value,
+      max_days: Number($('keys-days')?.value || 0), max_uses: Number($('keys-uses')?.value || 0),
+      low_threshold: Number($('keys-low')?.value || 0), product_key: key };
+    const p = state.products.find(x => x.id === itemId);
     try {
-      await api('/api/keys/mode', { method: 'POST', body: {
-        item_id: itemId,
-        mode: $('keys-mode')?.value,
-        max_days: Number($('keys-days')?.value || 0),
-        max_uses: Number($('keys-uses')?.value || 0),
-        low_threshold: Number($('keys-low')?.value || 0),
-        product_key: $('keys-fixed')?.value || '',
-      }});
+      try { await api('/api/keys/mode', { method: 'POST', body }); }
+      catch (e) {
+        // a listing never configured before (only the ⚙ window used to create it): create it, then save
+        if (!/não configurado/i.test(e.message)) throw e;
+        await api('/api/product', { method: 'POST', body: { item_id: itemId, title: p?.title || '', product_key: key } });
+        await api('/api/keys/mode', { method: 'POST', body });
+      }
       toast('Configuração salva', 'ok');
+      // the Produtos list shows the key too
+      if (p) { p.key_mode = body.mode || 'fixed'; p.product_key = key; renderProducts(); }
       loadKeys(); loadKeysSummary();
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -7670,7 +7727,7 @@
     box.append(
       el('div', { class: 'form-grid opt-form' },
         el('label', { 'data-help': 'Quanto do preço precisa sobrar de lucro, depois de tarifas, frete, custo do produto e imposto, para o otimizador considerar que a venda vale a pena.' }, 'Margem mínima (% do preço) — abaixo disso o otimizador diz "não vale"', num('opt-min-margin', c.min_margin_pct)),
-        el('label', {}, 'Imposto sobre a venda (%) — o mesmo da tela Catálogo', num('opt-tax', c.tax_pct)),
+        taxLine(c.tax_pct),
         el('div', { class: 'cr-sub', 'data-help': 'A cor da sua reputação no Mercado Livre depende das reclamações, das vendas canceladas por você e dos despachos com atraso. Acima dos limites, a conta sai do verde e vende menos.' }, 'Limites do verde (o otimizador avisa a partir de 80% do limite)'),
         el('label', {}, 'Reclamações (%)', num('opt-l-claims', c.limits?.claims)),
         el('label', {}, 'Canceladas por você (%)', num('opt-l-cancel', c.limits?.cancellations)),
@@ -7687,10 +7744,7 @@
       weekly: { enabled: !!$('opt-w-on')?.checked, weekday: v('opt-w-day'), hour: v('opt-w-hour') } };
     try {
       const r = await api('/api/opt/config', { method: 'POST', body });
-      const tax = v('opt-tax');
-      if (tax !== undefined && Number(String(tax).replace(',', '.')) !== Number(state.opt.cfg?.tax_pct || 0)) await api('/api/catalog/config', { method: 'POST', body: { tax_pct: tax } });
-      state.opt.cfg = { ...r, tax_pct: Number(String(tax || 0).replace(',', '.')) || 0 };
-      for (const d of Object.values(state.opt.det)) if (d.econ) d.econ.tax_pct = state.opt.cfg.tax_pct;
+      state.opt.cfg = { ...r, tax_pct: state.opt.cfg?.tax_pct ?? r.tax_pct ?? 0 };
       if (state.opt.ov) { optBuild(); optRenderKpis(); optRenderTabs(); }
       toast('Ajustes salvos', 'ok');
     } catch (e) { toast(e.message, 'err', 7000); }

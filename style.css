@@ -1626,6 +1626,30 @@ a:hover { text-decoration: underline; }
   .act-who { margin-left: 0; flex-basis: 100%; }
 }
 
+/* ── Dashboard: Registro e Log de atividade lado a lado, em abas (v6.39.2) ── */
+.dash-reg-head { justify-content: flex-start; gap: 4px; flex-wrap: wrap; }
+.dash-reg .act-list { max-height: 560px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
+.dash-reg .act-day { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-bottom: 6px; }
+.dash-reg #log-full { max-height: 560px; }
+@media (max-width: 700px) {
+  .dash-reg .act-list, .dash-reg #log-full { max-height: 70vh; }
+  .dash-reg-head { flex-wrap: nowrap; }
+  .dash-reg-head .an-seg { flex: 1 1 auto; min-width: 0; }
+}
+
+/* ── Um lugar só para cada ajuste: nos outros, a linha que leva até ele (v6.39.2) ── */
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--link); font-weight: 600; cursor: pointer; text-align: left; }
+.linklike:hover { text-decoration: underline; }
+.linklike:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; border-radius: 4px; }
+.tax-line { margin-top: 8px; }
+.adv-creds { margin-top: 14px; }
+.m-key-ro { display: grid; gap: 6px; grid-column: 1 / -1; }
+.m-key-lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
+.m-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.m-key-val { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; color: var(--text); }
+.m-key-val.muted { color: var(--muted); }
+.form-grid > .tax-line { grid-column: 1 / -1; margin-top: 0; }
+
 /* ── Painel e servidor em versões diferentes (v6.39) ── */
 .ver-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 24px 0; padding: 10px 12px 10px 14px;
   border: 1px solid var(--warning); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.45; }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6391">
+<link rel="stylesheet" href="style.css?v=6392">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -54,11 +54,10 @@
       <button class="nav-btn" data-screen="clonar"><span class="nav-icon">📋</span><span>Clonagem</span></button>
       <button class="nav-btn" data-screen="broadcast"><span class="nav-icon">📢</span><span>Broadcast</span></button>
       <button class="nav-btn" data-screen="teste"><span class="nav-icon">🧪</span><span>Modo Teste</span></button>
-      <button class="nav-btn" data-screen="logs"><span class="nav-icon">📜</span><span>Registro</span></button>
       <button class="nav-btn" data-screen="config"><span class="nav-icon">⚙</span><span>Configurações</span></button>
     </nav>
     <div class="sidebar-foot">
-      <button id="theme-toggle" class="ghost-btn" title="Alternar tema">🌙 Tema</button>
+      <button id="theme-toggle" class="ghost-btn" title="Alternar entre tema escuro e claro">☀ Tema claro</button>
       <button id="logout-btn" class="ghost-btn">↪ Sair</button>
     </div>
   </aside>
@@ -77,6 +76,7 @@
       </div>
     </header>
     <div id="ver-banner" class="ver-banner hidden" role="status"></div>
+    <div id="panel-update" class="ver-banner hidden" role="status"></div>
 
     <!-- Screens -->
     <section class="screen" data-screen="dashboard">
@@ -86,7 +86,8 @@
       </div>
       <div class="msg-vars hidden" id="token-warning" style="border-left:3px solid var(--danger);margin-bottom:14px">
         <strong>🔴 O token do Mercado Livre não está renovando.</strong>
-        <div class="muted small" style="margin-top:4px">As mensagens ficam na fila e saem quando a conexão voltar. Vá em Configurações → OAuth Mercado Livre e clique em "Iniciar autorização".</div>
+        <div class="muted small" style="margin-top:4px">As mensagens ficam na fila e saem quando a conexão voltar. Vá em Configurações → Autorização do Mercado Livre e clique em "Iniciar autorização".</div>
+        <button class="btn blue sm" id="btn-token-fix" style="margin-top:8px">Abrir a autorização</button>
       </div>
       <div class="action-bar">
         <button class="btn green" id="btn-activate">▶ Ativar</button>
@@ -116,12 +117,68 @@
           <div class="card-value violet" id="stat-queue">0</div>
         </div>
       </div>
-      <div class="block">
-        <div class="block-head">
-          <h2 data-help="As últimas linhas do que o sistema fez. O registro completo, com os links para conferir no Mercado Livre, fica no menu Registro.">Log de Atividade</h2>
-          <button class="btn ghost sm" id="btn-clearlog">Limpar</button>
+      <div class="block dash-reg" id="dash-reg">
+        <div class="block-head dash-reg-head">
+          <div class="an-seg" role="group" aria-label="Registro e log de atividade">
+            <button type="button" class="an-seg-btn active" data-reg-tab="acts" aria-pressed="true">📜 Registro</button>
+            <button type="button" class="an-seg-btn" data-reg-tab="tech" aria-pressed="false">Log de atividade</button>
+          </div>
+          <span class="seg-help" data-help="Registro: o resumo de tudo o que o sistema fez — perguntas e mensagens que a IA respondeu, o que passou para você, mensagens automáticas, recibos, vendas confirmadas, preços e anúncios — cada um com o link da página do Mercado Livre onde dá para conferir.&#10;Log de atividade: as últimas linhas do funcionamento interno, para diagnóstico. Os dois se atualizam sozinhos."></span>
         </div>
-        <div class="log" id="log"></div>
+        <div id="reg-acts">
+          <div class="toolbar act-toolbar">
+            <select id="act-period" aria-label="Período">
+              <option value="1">Hoje</option>
+              <option value="2">Hoje e ontem</option>
+              <option value="7" selected>Últimos 7 dias</option>
+              <option value="30">Últimos 30 dias</option>
+              <option value="90">Últimos 90 dias</option>
+            </select>
+            <select id="act-type" aria-label="Tipo">
+              <option value="">Tudo</option>
+              <option value="answers">Respostas a compradores</option>
+              <option value="q_ans">— só perguntas dos anúncios</option>
+              <option value="chat_ans">— só conversas de vendas</option>
+              <option value="pass">Passou para você</option>
+              <option value="msg">Mensagens automáticas</option>
+              <option value="receipt">Recibos</option>
+              <option value="confirm">Vendas confirmadas</option>
+              <option value="price">Preços</option>
+              <option value="items">Anúncios criados e alterados</option>
+              <option value="broadcast">Broadcast</option>
+            </select>
+            <select id="act-who" aria-label="Quem fez" data-help="A IA: o que ela escreveu, inclusive as sugestões que você aprovou. Automático: o que o sistema fez pelas regras (mensagens, recibos, confirmações, preços). Você: o que você fez no painel ou no Telegram.">
+              <option value="">Quem: todos</option>
+              <option value="ia">A IA</option>
+              <option value="auto">Automático</option>
+              <option value="you">Você</option>
+            </select>
+            <input class="search" id="act-search" placeholder="🔍 Buscar: comprador, pedido, anúncio, texto…">
+            <button class="btn dark" id="btn-act-refresh">↻ Atualizar</button>
+            <button class="btn ghost" id="btn-act-export">↓ CSV</button>
+          </div>
+          <div id="act-summary" class="act-summary muted small"></div>
+          <div id="act-list" class="act-list"></div>
+        </div>
+        <div id="reg-tech" class="hidden">
+          <div class="toolbar">
+            <input class="search" id="log-search" placeholder="🔍 Buscar no log (comprador, pedido, texto…)">
+            <select id="log-filter" aria-label="Tipo de linha">
+              <option value="">Todos os tipos</option>
+              <option value="✅">Mensagens enviadas</option>
+              <option value="📦">Novos pedidos</option>
+              <option value="✔">Vendas confirmadas</option>
+              <option value="🤖">IA</option>
+              <option value="🛟">Recuperações</option>
+              <option value="🚫|❌|⚠">Erros e bloqueios</option>
+              <option value="!💓">Sem as linhas "sistema ativo"</option>
+            </select>
+            <button class="btn ghost" id="btn-log-export">↓ Exportar</button>
+            <button class="btn ghost" id="btn-clearlog" data-help="Apaga as linhas deste log. Não mexe no Registro, nas mensagens, na fila nem nos pedidos.">Limpar</button>
+            <span class="muted small" id="log-count"></span>
+          </div>
+          <div class="log" id="log-full"></div>
+        </div>
       </div>
     </section>
 
@@ -870,7 +927,7 @@
       </div>
       <div class="block">
         <div class="form-grid">
-          <label data-help="A mensagem vai de verdade para o comprador desse pedido, no chat da venda, e fica no Registro.">ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
+          <label data-help="A mensagem vai de verdade para o comprador desse pedido, no chat da venda, e fica no Registro do Dashboard.">ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
           <label>Mensagem<textarea id="test-text" placeholder="Texto da mensagem (350 caracteres max)" maxlength="350"></textarea></label>
           <button class="btn green" id="btn-testsend">📨 Enviar Mensagem de Teste</button>
         </div>
@@ -883,74 +940,6 @@
           <label>ID do Pedido<input id="retry-order" placeholder="2000016295013912"></label>
           <button class="btn warn" id="btn-retry">🔄 Reprocessar</button>
         </div>
-      </div>
-    </section>
-
-    <section class="screen hidden" data-screen="logs">
-      <div class="screen-head">
-        <h1>Registro</h1>
-        <p class="muted">Tudo o que o sistema fez — perguntas e mensagens que a IA respondeu, o que passou para você, mensagens automáticas, recibos, preços e anúncios — com o link da página do Mercado Livre onde dá para conferir.</p>
-      </div>
-      <div class="cat-tabs">
-        <div class="an-seg" role="group" aria-label="Registro">
-          <button type="button" class="an-seg-btn active" data-reg-tab="acts" aria-pressed="true">Ações e respostas</button>
-          <button type="button" class="an-seg-btn" data-reg-tab="tech" aria-pressed="false">Log técnico</button>
-        </div>
-      </div>
-      <div id="reg-acts">
-        <div class="toolbar act-toolbar">
-          <select id="act-period" aria-label="Período">
-            <option value="1">Hoje</option>
-            <option value="2">Hoje e ontem</option>
-            <option value="7" selected>Últimos 7 dias</option>
-            <option value="30">Últimos 30 dias</option>
-            <option value="90">Últimos 90 dias</option>
-          </select>
-          <select id="act-type" aria-label="Tipo">
-            <option value="">Tudo</option>
-            <option value="answers">Respostas a compradores</option>
-            <option value="q_ans">— só perguntas dos anúncios</option>
-            <option value="chat_ans">— só conversas de vendas</option>
-            <option value="pass">Passou para você</option>
-            <option value="msg">Mensagens automáticas</option>
-            <option value="receipt">Recibos</option>
-            <option value="confirm">Vendas confirmadas</option>
-            <option value="price">Preços</option>
-            <option value="items">Anúncios criados e alterados</option>
-            <option value="broadcast">Broadcast</option>
-          </select>
-          <select id="act-who" aria-label="Quem fez" data-help="A IA: o que ela escreveu, inclusive as sugestões que você aprovou. Automático: o que o sistema fez pelas regras (mensagens, recibos, confirmações, preços). Você: o que você fez no painel ou no Telegram.">
-            <option value="">Quem: todos</option>
-            <option value="ia">A IA</option>
-            <option value="auto">Automático</option>
-            <option value="you">Você</option>
-          </select>
-          <input class="search" id="act-search" placeholder="🔍 Buscar: comprador, pedido, anúncio, texto…">
-          <button class="btn dark" id="btn-act-refresh">↻ Atualizar</button>
-          <button class="btn ghost" id="btn-act-export">↓ CSV</button>
-        </div>
-        <div id="act-summary" class="act-summary muted small"></div>
-        <div id="act-list" class="act-list"></div>
-      </div>
-      <div id="reg-tech" class="hidden">
-        <div class="toolbar">
-          <input class="search" id="log-search" placeholder="🔍 Buscar no log (comprador, pedido, texto…)">
-          <select id="log-filter">
-            <option value="">Todos os tipos</option>
-            <option value="✅">Mensagens enviadas</option>
-            <option value="📦">Novos pedidos</option>
-            <option value="✔">Vendas confirmadas</option>
-            <option value="🤖">IA</option>
-            <option value="🛟">Recuperações</option>
-            <option value="🚫|❌|⚠">Erros e bloqueios</option>
-          </select>
-          <label class="bulk-checkall"><input type="checkbox" id="log-autorefresh" checked><span>Auto-atualizar</span></label>
-          <button class="btn dark" id="btn-log-refresh">↻ Atualizar</button>
-          <button class="btn ghost" id="btn-log-export">↓ Exportar</button>
-          <span class="muted small" id="log-count"></span>
-        </div>
-        <div class="muted small" style="margin-bottom:8px">As últimas 150 linhas do funcionamento interno (para diagnóstico).</div>
-        <div class="log scroll-list" id="log-full" style="max-height:600px"></div>
       </div>
     </section>
 
@@ -972,6 +961,28 @@
         <p class="muted small">A conta ativa é a que o painel e o envio automático usam agora. Cada conta tem seus próprios produtos, mensagens, fila e estatísticas — troque quando quiser.</p>
         <div id="accounts-list" style="margin-top:12px"></div>
         <div id="accounts-add" class="acc-add hidden"></div>
+      </div>
+
+      <!-- Autorização do Mercado Livre: o OAuth e as credenciais à mão num lugar só (v6.39.2) -->
+      <div class="block" id="oauth-block">
+        <div class="block-head"><h2 data-help="Autoriza o sistema a usar a conta ativa do Mercado Livre. Refaça se o token parar de renovar ou se você trocar o aplicativo no DevCenter. Para conectar OUTRA conta, use Adicionar outra conta, logo acima.">Autorização do Mercado Livre</h2></div>
+        <p class="muted small">Renove a autorização da conta ativa: clique no botão, autorize no Mercado Livre e os tokens são salvos sozinhos. <span id="oauth-app-note">Com o aplicativo já salvo, deixe o Client ID e o Client Secret em branco.</span></p>
+        <div class="form-grid" style="margin-top:10px">
+          <label data-help="O número da sua aplicação no DevCenter do Mercado Livre. Em branco: usa o aplicativo já salvo no servidor.">Client ID<input id="oauth-cid" inputmode="numeric" placeholder="Ex: 8667328126564277"></label>
+          <label data-help="A senha da sua aplicação no DevCenter. Não compartilhe. Em branco: usa o aplicativo já salvo no servidor.">Client Secret<input type="password" id="oauth-cs" placeholder="Cole o Client Secret do DevCenter"></label>
+          <label data-help="Para onde o Mercado Livre volta depois que você autoriza. Precisa ser igual, letra por letra, ao endereço cadastrado na sua aplicação no DevCenter.">Redirect URI <span class="muted small">(precisa ser idêntica à cadastrada no DevCenter)</span><input id="oauth-ru" placeholder="https://seu-usuario.github.io/ml-callback"></label>
+          <button class="btn green" id="btn-oauth-start">🔑 Iniciar autorização</button>
+        </div>
+        <div id="oauth-result" style="margin-top:10px"></div>
+        <details class="agent-sec adv-creds" id="creds-block">
+          <summary data-help="Só para casos especiais: colar à mão os tokens de acesso. Normalmente não precisa — a autorização acima preenche tudo sozinha. Se o Client ID e o Client Secret acima estiverem preenchidos, também são salvos.">Avançado: colar os tokens à mão</summary>
+          <div class="form-grid" style="margin-top:4px">
+            <label data-help="Acesso temporário à sua conta, que vale algumas horas. O sistema renova sozinho.">Access Token<input id="cfg-access" autocomplete="off"></label>
+            <label data-help="Usado para renovar o Access Token sem você precisar autorizar de novo.">Refresh Token<input id="cfg-refresh" autocomplete="off"></label>
+            <label data-help="O número da sua conta de vendedor no Mercado Livre.">Seller ID<input id="cfg-seller" inputmode="numeric"></label>
+            <button class="btn blue" id="btn-savecreds">💾 Salvar no Worker</button>
+          </div>
+        </details>
       </div>
 
       <!-- Telegram -->
@@ -1230,11 +1241,11 @@
           <button class="btn ghost" id="btn-rc-reset">Restaurar modelo padrão</button>
         </div>
         <div class="toolbar rc-test">
-          <input id="rc-test-order" inputmode="numeric" placeholder="Nº de um pedido seu" data-help="Digite o número de um pedido seu para ver como fica o recibo dele, ou para mandá-lo de verdade ao comprador.">
+          <input id="rc-test-order" inputmode="numeric" placeholder="Nº de um pedido seu" data-help="Digite o número de um pedido seu para ver como fica o recibo dele com o modelo que está nesta tela (antes de salvar).">
           <button class="btn dark sm" id="btn-rc-test-pdf">Ver PDF desse pedido</button>
-          <button class="btn ghost sm" id="btn-rc-test-send">Enviar ao comprador</button>
         </div>
         <div id="rc-result" class="muted small"></div>
+        <p class="muted small" style="margin-top:6px">Para mandar o recibo a um comprador: <strong>Pedidos</strong> ou <strong>Conversas</strong> → botão 📄 da venda (ou pelo Telegram). Com o envio automático ligado acima, ele também sai sozinho quando o comprador pede.</p>
       </div>
 
       <!-- Catalog -->
@@ -1246,7 +1257,7 @@
         <div class="form-grid cat-grid" style="margin-top:8px">
           <label data-help="Tempo mínimo entre dois ajustes automáticos no mesmo anúncio, para o preço não mudar toda hora.">Intervalo mínimo entre ajustes do mesmo anúncio (minutos)<input type="number" id="cat-cooldown" min="10" max="1440"></label>
           <label data-help="Se o novo preço ficar mais do que essa porcentagem abaixo do atual, o sistema não muda sozinho: pergunta no Telegram.">Queda máxima por ajuste (%) — acima disso, pergunta no Telegram<input type="number" id="cat-maxdrop" min="1" max="50" step="0.5"></label>
-          <label data-help="Só entra na conta do lucro mostrado na tela Catálogo e no Otimizador. Não muda preço nenhum.">Imposto sobre a venda (%) — opcional, só para mostrar o lucro na tela Catálogo<input type="number" id="cat-tax" min="0" max="50" step="0.1" placeholder="Ex.: 6"></label>
+          <label data-help="Só entra na conta do lucro mostrado na tela Catálogo e no Otimizador. Não muda preço nenhum. É o único lugar onde se muda o imposto.">Imposto sobre a venda (%) — opcional, entra no lucro do Catálogo e do Otimizador<input type="number" id="cat-tax" min="0" max="50" step="0.1" placeholder="Ex.: 6"></label>
         </div>
         <div class="toolbar" style="margin-top:10px"><button class="btn green" id="btn-cat-save">Salvar catálogo</button></div>
         <div class="muted small">Para os avisos chegarem na hora, na sua aplicação do Mercado Livre (DevCenter → Notificações) marque os tópicos <code>questions</code> e <code>catalog_item_competition_status</code>. Sem isso, o sistema confere sozinho 2× por hora.</div>
@@ -1293,14 +1304,12 @@
 
       <!-- Theme -->
       <div class="block">
-        <div class="block-head"><h2 data-help="Tema escuro ou claro e a cor de destaque. Fica salvo só neste navegador.">Aparência</h2></div>
+        <div class="block-head"><h2 data-help="A cor de destaque do painel. O tema escuro ou claro troca no botão de tema, no fim do menu lateral. Os dois ficam salvos só neste navegador.">Aparência</h2></div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <span>Tema:</span>
-          <button class="btn ghost sm" data-theme-set="dark">🌙 Escuro</button>
-          <button class="btn ghost sm" data-theme-set="light">☀ Claro</button>
-          <span style="margin-left:20px">Cor de destaque:</span>
+          <span>Cor de destaque:</span>
           <div id="accent-picker" style="display:flex;gap:6px"></div>
         </div>
+        <p class="muted small" style="margin-top:10px">Tema escuro ou claro: botão de tema no fim do menu lateral.</p>
       </div>
 
       <!-- Backup/Restore -->
@@ -1314,32 +1323,6 @@
         </div>
       </div>
 
-      <!-- Manual Credentials (advanced) -->
-      <div class="block" id="creds-block">
-        <div class="block-head"><h2 data-help="Os dados de acesso ao Mercado Livre, para editar à mão. Normalmente não precisa: a autorização (OAuth), logo abaixo, preenche tudo sozinha.">Credenciais avançadas (manual)</h2></div>
-        <p class="muted small" style="margin-bottom:12px">Use isso apenas se precisar editar credenciais manualmente. Em geral, use o <strong>OAuth</strong> abaixo.</p>
-        <div class="form-grid">
-          <label data-help="Acesso temporário à sua conta, que vale algumas horas. O sistema renova sozinho.">Access Token<input id="cfg-access"></label>
-          <label data-help="Usado para renovar o Access Token sem você precisar autorizar de novo.">Refresh Token<input id="cfg-refresh"></label>
-          <label data-help="O número da sua aplicação no DevCenter do Mercado Livre.">Client ID<input id="cfg-cid"></label>
-          <label data-help="A senha da sua aplicação no DevCenter. Não compartilhe.">Client Secret<input type="password" id="cfg-cs"></label>
-          <label data-help="O número da sua conta de vendedor no Mercado Livre.">Seller ID<input id="cfg-seller"></label>
-          <button class="btn blue" id="btn-savecreds">💾 Salvar no Worker</button>
-        </div>
-      </div>
-
-      <!-- OAuth integrated -->
-      <div class="block">
-        <div class="block-head"><h2 data-help="Autoriza o sistema a usar a sua conta do Mercado Livre. Refaça se o token parar de renovar ou se você trocar a aplicação no DevCenter.">OAuth Mercado Livre (integrado)</h2></div>
-        <p class="muted small">Renovar autorização do ML. O processo é automático: clique no botão, autorize no ML, e os tokens são salvos sozinhos.</p>
-        <div class="form-grid" style="margin-top:10px">
-          <label data-help="O número da sua aplicação no DevCenter do Mercado Livre.">Client ID<input id="oauth-cid" placeholder="Ex: 8667328126564277"></label>
-          <label data-help="A senha da sua aplicação no DevCenter. Não compartilhe.">Client Secret<input type="password" id="oauth-cs" placeholder="Cole o Client Secret do DevCenter"></label>
-          <label data-help="Para onde o Mercado Livre volta depois que você autoriza. Precisa ser igual, letra por letra, ao endereço cadastrado na sua aplicação no DevCenter.">Redirect URI <span class="muted small">(precisa ser idêntica à cadastrada no DevCenter)</span><input id="oauth-ru" placeholder="https://seu-usuario.github.io/ml-callback"></label>
-          <button class="btn green" id="btn-oauth-start">🔑 Iniciar autorização</button>
-        </div>
-        <div id="oauth-result" style="margin-top:10px"></div>
-      </div>
 
       <div class="block">
         <div class="block-head"><h2 data-help="O endereço e a versão do servidor (Cloudflare) e do painel. Se aparecer aviso de versões diferentes, atualize a parte que ficou para trás.">Sobre o Sistema</h2></div>
@@ -1347,8 +1330,6 @@
           <div><span class="muted">Worker:</span> <span id="info-worker">—</span></div>
           <div><span class="muted">Versão do Worker:</span> <span id="info-version">—</span></div>
           <div><span class="muted">Versão do painel:</span> <span id="info-panel">—</span></div>
-          <div><span class="muted">Status:</span> <span id="info-status">—</span></div>
-          <div><span class="muted">Token salvo:</span> <span id="info-token">—</span></div>
         </div>
       </div>
     </section>
@@ -1368,6 +1349,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6391"></script>
+<script src="app.js?v=6392"></script>
 </body>
 </html>
