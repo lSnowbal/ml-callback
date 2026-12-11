@@ -174,7 +174,9 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--border-strong); border-radius: 8px;
   color: var(--muted); font-size: 12px; cursor: pointer;
   transition: all .15s;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
 }
+.ghost-btn > svg.bi { margin-right: 0; }
 .ghost-btn:hover { color: var(--text); border-color: var(--text); }
 
 /* ─── Main ─── */
@@ -1649,6 +1651,86 @@ a:hover { text-decoration: underline; }
 .m-key-val { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; color: var(--text); }
 .m-key-val.muted { color: var(--muted); }
 .form-grid > .tax-line { grid-column: 1 / -1; margin-top: 0; }
+
+/* ── Início (v6.40): interruptor, "Precisa de você", cartões, reputação ── */
+.dash-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.switch-btn { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.switch-btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.switch-track { position: relative; width: 38px; height: 22px; border-radius: 999px; background: var(--surface-3); transition: background .15s; flex: none; }
+.switch-thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .15s; }
+.switch-btn.on .switch-track { background: var(--accent); }
+.switch-btn.on .switch-thumb { transform: translateX(16px); }
+.badge-btn { border: 0; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.badge-btn.badge-warn { background: color-mix(in srgb, var(--warning) 22%, var(--surface-2)); color: var(--warning-text); }
+.attn-block .block-head { align-items: baseline; }
+.attn-list { display: grid; gap: 8px; }
+.attn-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.attn-item .attn-text { flex: 1 1 auto; min-width: 0; }
+.attn-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--warning); }
+.attn-item.alert .attn-dot { background: var(--danger); }
+.attn-item.info .attn-dot { background: var(--muted); }
+.attn-ok { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); color: var(--ok-text); font-weight: 600; }
+.dash-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 14px; align-items: start; margin-bottom: 24px; }
+.dash-row .cards { margin-bottom: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dash-row .rep-block { margin-bottom: 0; }
+.card-sub { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+.rep-thermo { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 4px 0 10px; }
+.rep-seg { height: 10px; border-radius: 3px; opacity: .28; }
+.rep-seg.on { opacity: 1; outline: 2px solid var(--text); outline-offset: 1px; }
+.rep-seg.lv1 { background: #e5484d; }
+.rep-seg.lv2 { background: #f76b15; }
+.rep-seg.lv3 { background: #ffc53d; }
+.rep-seg.lv4 { background: #8ed06e; }
+.rep-seg.lv5 { background: #30a46c; }
+.rep-title { font-weight: 700; margin-bottom: 10px; }
+.rep-lider { font-weight: 600; color: var(--muted); }
+.rep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rep-m { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.rep-foot { margin-top: 10px; }
+.danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.danger-zone .action-bar { margin: 10px 0 0; }
+@media (max-width: 900px) {
+  .dash-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  /* phone: title first, the switch and the button below it, side by side */
+  .screen-head-tools { flex-direction: column; align-items: stretch; gap: 12px; }
+  .switch-btn { white-space: nowrap; }
+}
+@media (max-width: 520px) {
+  .dash-row .cards { grid-template-columns: 1fr; }
+  /* dot next to the text, the button under the text */
+  .attn-item { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 10px; row-gap: 8px; align-items: start; }
+  .attn-item .attn-dot { margin-top: 6px; }
+  .attn-item > .btn { grid-column: 2; justify-self: start; }
+}
+
+/* ── Ícones dos botões (v6.40): o mesmo conjunto do menu, na cor do botão ── */
+svg.bi { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; vertical-align: -0.2em; margin-right: .4em; }
+.btn > svg.bi { margin-right: 0; } /* .btn already spaces its items */
+
+/* ── IA (v6.40): plano B, perguntas-teste, salvar na base ── */
+.ai-fb, .ai-tq { margin-top: 14px; }
+.ai-tq-result { margin-top: 10px; overflow-x: auto; }
+.ai-tq-table td { vertical-align: top; font-size: 13px; min-width: 160px; }
+.ai-tq-table tr.tq-changed td { background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.tq-mode { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+.tq-mode.erro { color: var(--danger-text); }
+.q-kb { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+
+/* ── Menu em grupos, ícones SVG e abas de tela (v6.40) ── */
+.nav-group { font-size: 10.5px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); padding: 14px 12px 6px; }
+.nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; opacity: .85; }
+.nav-icon svg { width: 18px; height: 18px; display: block; }
+.nav-btn.active .nav-icon { opacity: 1; }
+.screen-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 18px; overflow-x: auto; scrollbar-width: none; }
+.screen-tabs::-webkit-scrollbar { display: none; }
+.screen-tab { flex: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 9px 14px; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.screen-tab:hover { color: var(--text); }
+.screen-tab.active { color: var(--text); border-bottom-color: var(--accent-2); }
+.screen-tab:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; border-radius: 6px; }
 
 /* ── Painel e servidor em versões diferentes (v6.39) ── */
 .ver-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 24px 0; padding: 10px 12px 10px 14px;

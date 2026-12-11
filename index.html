@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6392">
+<link rel="stylesheet" href="style.css?v=6400">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -16,13 +16,13 @@
     <div class="login-logo">
       <svg viewBox="0 0 24 24" width="40" height="40"><path fill="#30d158" d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>
     </div>
-    <h1>ML Auto Sender</h1>
-    <p class="login-sub">Entre com sua chave secreta do Worker</p>
-    <input type="password" id="login-secret" placeholder="Chave secreta" autocomplete="off">
-    <input type="text" id="login-worker" placeholder="URL do Worker (opcional)" value="https://crimson-heart-bac6.michaelvmardegam.workers.dev">
+    <h1 data-app-name>ML Auto Sender</h1>
+    <p class="login-sub">Entre com a senha do painel</p>
+    <input type="password" id="login-secret" placeholder="Senha do painel" autocomplete="current-password">
+    <input type="text" id="login-worker" placeholder="Endereço do servidor (opcional)" value="https://crimson-heart-bac6.michaelvmardegam.workers.dev">
     <button id="login-btn">Entrar</button>
     <div id="login-err" class="login-err"></div>
-    <div class="login-tip">A chave fica salva neste navegador. Para sair, limpe os dados do site.</div>
+    <div class="login-tip">A senha fica salva neste navegador. Para sair, use o botão Sair, no fim do menu.</div>
   </div>
 </div>
 
@@ -34,27 +34,27 @@
     <div class="sidebar-head">
       <div class="logo">
         <svg viewBox="0 0 24 24" width="22" height="22"><path fill="#30d158" d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>
-        <span>ML Auto Sender</span>
+        <span data-app-name>ML Auto Sender</span>
       </div>
       <button id="sidebar-close" class="icon-btn mobile-only" aria-label="Fechar menu">×</button>
     </div>
-    <nav class="nav">
-      <button class="nav-btn active" data-screen="dashboard"><span class="nav-icon">⊞</span><span>Dashboard</span></button>
-      <button class="nav-btn" data-screen="produtos"><span class="nav-icon">▦</span><span>Produtos</span></button>
-      <button class="nav-btn" data-screen="catalogo"><span class="nav-icon">🏷</span><span>Catálogo</span></button>
-      <button class="nav-btn" data-screen="otimizador"><span class="nav-icon">🎯</span><span>Otimizador</span></button>
-      <button class="nav-btn" data-screen="criar"><span class="nav-icon">➕</span><span>Criar Anúncio</span></button>
-      <button class="nav-btn" data-screen="mensagens"><span class="nav-icon">✉</span><span>Mensagens</span></button>
-      <button class="nav-btn" data-screen="pedidos"><span class="nav-icon">⊙</span><span>Pedidos</span></button>
-      <button class="nav-btn" data-screen="fila"><span class="nav-icon">⏳</span><span>Fila</span></button>
-      <button class="nav-btn" data-screen="conversas"><span class="nav-icon">💬</span><span>Conversas</span></button>
-      <button class="nav-btn" data-screen="falhas"><span class="nav-icon">⚠</span><span>Falhas</span></button>
-      <button class="nav-btn" data-screen="estatisticas"><span class="nav-icon">📊</span><span>Estatísticas</span></button>
-      <button class="nav-btn" data-screen="chaves"><span class="nav-icon">🔑</span><span>Chaves</span></button>
-      <button class="nav-btn" data-screen="clonar"><span class="nav-icon">📋</span><span>Clonagem</span></button>
-      <button class="nav-btn" data-screen="broadcast"><span class="nav-icon">📢</span><span>Broadcast</span></button>
-      <button class="nav-btn" data-screen="teste"><span class="nav-icon">🧪</span><span>Modo Teste</span></button>
-      <button class="nav-btn" data-screen="config"><span class="nav-icon">⚙</span><span>Configurações</span></button>
+    <nav class="nav" aria-label="Menu principal">
+      <!-- ícones: Lucide (lucide.dev), licença ISC -->
+      <button class="nav-btn active" data-screen="dashboard"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg></span><span>Início</span></button>
+      <div class="nav-group">Vendas</div>
+      <button class="nav-btn" data-screen="pedidos"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a4 4 0 0 1-8 0" /> <path d="M3.103 6.034h17.794" /> <path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z" /></svg></span><span>Pedidos</span></button>
+      <button class="nav-btn" data-screen="conversas"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" /></svg></span><span>Conversas</span></button>
+      <button class="nav-btn" data-screen="estatisticas"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" /></svg></span><span>Estatísticas</span></button>
+      <div class="nav-group">Anúncios</div>
+      <button class="nav-btn" data-screen="produtos"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5" /> <path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244" /> <path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05" /></svg></span><span>Anúncios</span></button>
+      <button class="nav-btn" data-screen="catalogo"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /> <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></svg></span><span>Catálogo</span></button>
+      <button class="nav-btn" data-screen="otimizador"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <circle cx="12" cy="12" r="6" /> <circle cx="12" cy="12" r="2" /></svg></span><span>Otimizador</span></button>
+      <button class="nav-btn" data-screen="criar"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M8 12h8" /> <path d="M12 8v8" /></svg></span><span>Criar anúncio</span></button>
+      <div class="nav-group">Automação</div>
+      <button class="nav-btn" data-screen="mensagens"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" /> <rect x="2" y="4" width="20" height="16" rx="2" /></svg></span><span>Mensagens</span></button>
+      <button class="nav-btn" data-screen="chaves"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></svg></span><span>Chaves</span></button>
+      <div class="nav-group">Sistema</div>
+      <button class="nav-btn" data-screen="config"><span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></svg></span><span>Configurações</span></button>
     </nav>
     <div class="sidebar-foot">
       <button id="theme-toggle" class="ghost-btn" title="Alternar entre tema escuro e claro">☀ Tema claro</button>
@@ -71,7 +71,7 @@
         <span id="status-text">Carregando…</span>
       </div>
       <div class="topbar-right">
-        <span class="badge" id="msgs-today">0 hoje</span>
+        <button type="button" class="badge badge-btn" id="msgs-today" title="O que precisa de você">…</button>
         <button id="refresh-btn" class="icon-btn" title="Atualizar">↻</button>
       </div>
     </header>
@@ -80,41 +80,33 @@
 
     <!-- Screens -->
     <section class="screen" data-screen="dashboard">
-      <div class="screen-head">
-        <h1>Dashboard</h1>
-        <p class="muted">Visão geral e controle do monitoramento</p>
-      </div>
-      <div class="msg-vars hidden" id="token-warning" style="border-left:3px solid var(--danger);margin-bottom:14px">
-        <strong>🔴 O token do Mercado Livre não está renovando.</strong>
-        <div class="muted small" style="margin-top:4px">As mensagens ficam na fila e saem quando a conexão voltar. Vá em Configurações → Autorização do Mercado Livre e clique em "Iniciar autorização".</div>
-        <button class="btn blue sm" id="btn-token-fix" style="margin-top:8px">Abrir a autorização</button>
-      </div>
-      <div class="action-bar">
-        <button class="btn green" id="btn-activate">▶ Ativar</button>
-        <button class="btn red" id="btn-pause" data-help="Ativar e Pausar ligam ou param o envio automático de mensagens e a confirmação das vendas. Pausado, as vendas novas continuam entrando na fila e recebem as mensagens quando você ativar. A IA das perguntas e conversas não para.">⏸ Pausar</button>
-        <button class="btn dark" id="btn-checknow" data-help="Procura agora, no Mercado Livre, vendas que não chegaram pelo aviso automático e coloca na fila. O sistema já faz essa conferência sozinho a cada 10 minutos.">↻ Verificar Agora</button>
-      </div>
-      <div class="action-bar secondary">
-        <button class="btn ghost" id="btn-zerar" data-help="Zera os números dos cartões abaixo. Não mexe em mensagens, fila nem pedidos.">Zerar Contadores</button>
-        <button class="btn warn" id="btn-clearqueue" data-help="Tira da fila as vendas que ainda esperam mensagens. Elas NÃO recebem as mensagens que faltam nem a confirmação automática.">Limpar Fila</button>
-        <button class="btn red-dim" id="btn-reset" data-help="Apaga contadores, fila, falhas e o log. Não mexe em credenciais, produtos, mensagens nem no histórico de pedidos.">Reset Total</button>
-      </div>
-      <div class="cards">
-        <div class="card">
-          <div class="card-label" data-help="Vendas pagas de anúncios habilitados no app, desde a última vez que os contadores foram zerados.">Pedidos Detectados</div>
-          <div class="card-value blue" id="stat-orders">0</div>
+      <div class="screen-head screen-head-tools">
+        <div>
+          <h1>Início</h1>
+          <p class="muted">O que precisa de você, os números da semana e tudo o que o sistema fez.</p>
         </div>
-        <div class="card">
-          <div class="card-label" data-help="Mensagens automáticas entregues no chat das vendas, desde que os contadores foram zerados.">Mensagens Enviadas</div>
-          <div class="card-value green" id="stat-messages">0</div>
+        <div class="dash-tools">
+          <button type="button" class="switch-btn" id="btn-monitor" role="switch" aria-checked="false" data-help="Liga ou para o envio automático de mensagens e a confirmação das vendas. Pausado, as vendas novas continuam entrando na fila e recebem as mensagens quando você ativar. A IA das perguntas e conversas não para.">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-label" id="monitor-label">Envio automático…</span>
+          </button>
+          <button class="btn ghost sm" id="btn-checknow" data-help="Procura agora, no Mercado Livre, vendas que não chegaram pelo aviso automático e coloca na fila. O sistema já faz essa conferência sozinho a cada 10 minutos.">↻ Procurar vendas agora</button>
         </div>
-        <div class="card">
-          <div class="card-label" data-help="Vendas que o sistema marcou como entregues, com qualificação positiva ao comprador, depois da última mensagem.">Vendas Confirmadas</div>
-          <div class="card-value orange" id="stat-confirmed">0</div>
+      </div>
+      <div class="block attn-block" id="attn-block">
+        <div class="block-head"><h2 data-help="Só aparece aqui o que pede uma ação sua: perguntas e mensagens sem resposta, mensagens que não saíram, chaves acabando, conexão com o Mercado Livre, computador da IA desligado. Atualiza sozinho a cada 5 minutos.">Precisa de você</h2><span class="muted small" id="attn-at"></span></div>
+        <div id="attn-list" class="attn-list"><div class="muted small">Carregando…</div></div>
+      </div>
+      <div class="dash-row">
+        <div class="cards dash-cards" id="dash-cards">
+          <div class="card"><div class="card-label" data-help="Vendas dos últimos 7 dias, pelo histórico de pedidos (guarda os 150 mais recentes). Embaixo: hoje e a comparação com os 7 dias anteriores.">Pedidos · 7 dias</div><div class="card-value" id="dc-orders">—</div><div class="card-sub" id="dc-orders-sub"></div></div>
+          <div class="card"><div class="card-label" data-help="Mensagens automáticas entregues no chat das vendas nos últimos 7 dias, pelo Registro (que começou na versão 6.39).">Mensagens automáticas · 7 dias</div><div class="card-value" id="dc-msgs">—</div><div class="card-sub" id="dc-msgs-sub"></div></div>
+          <div class="card"><div class="card-label" data-help="Respostas a perguntas e mensagens de compradores nos últimos 7 dias. &quot;IA sem edição&quot;: quanto saiu exatamente como a IA escreveu. Tempo de resposta: mediana entre a pergunta chegar e ser respondida.">Respostas · 7 dias</div><div class="card-value" id="dc-answers">—</div><div class="card-sub" id="dc-answers-sub"></div></div>
+          <div class="card"><div class="card-label" data-help="Vendas com mensagens ainda por sair agora — inclui as que esperam o chat abrir.">Na fila agora</div><div class="card-value" id="stat-queue">0</div><div class="card-sub"><button type="button" class="linklike" data-goto-screen="fila">Ver a fila</button></div></div>
         </div>
-        <div class="card">
-          <div class="card-label" data-help="Vendas com mensagens ainda por sair — inclui as que esperam o chat abrir. Veja na tela Fila.">Na Fila</div>
-          <div class="card-value violet" id="stat-queue">0</div>
+        <div class="block rep-block" id="rep-block">
+          <div class="block-head"><h2 data-help="O termômetro do Mercado Livre e o que pesa nele: reclamações, cancelamentos, atrasos no envio e mediações. Atualiza a cada 6 horas.">Reputação</h2></div>
+          <div id="rep-body"><div class="muted small">Carregando…</div></div>
         </div>
       </div>
       <div class="block dash-reg" id="dash-reg">
@@ -145,7 +137,8 @@
               <option value="confirm">Vendas confirmadas</option>
               <option value="price">Preços</option>
               <option value="items">Anúncios criados e alterados</option>
-              <option value="broadcast">Broadcast</option>
+              <option value="broadcast">Mensagens em massa</option>
+              <option value="kb">Base da IA</option>
             </select>
             <select id="act-who" aria-label="Quem fez" data-help="A IA: o que ela escreveu, inclusive as sugestões que você aprovou. Automático: o que o sistema fez pelas regras (mensagens, recibos, confirmações, preços). Você: o que você fez no painel ou no Telegram.">
               <option value="">Quem: todos</option>
@@ -184,11 +177,11 @@
 
     <section class="screen hidden" data-screen="produtos">
       <div class="screen-head">
-        <h1>Produtos</h1>
+        <h1>Anúncios</h1>
         <p class="muted" data-help="Em cada anúncio: o botão de liga/desliga ativa o envio automático (habilitado no app); a etiqueta mostra se está ativo no Mercado Livre; 📦 estoque; 🔑 chave fixa; ⏱ intervalo entre mensagens; ⚙ configurar; 🏷 preço do catálogo.">Gerencie seus anúncios do Mercado Livre</p>
       </div>
       <div class="toolbar">
-        <input class="search" id="prod-search" placeholder="🔍 Buscar produto, ID…">
+        <input class="search" id="prod-search" placeholder="🔍 Buscar anúncio, título, ID…">
         <select id="prod-filter" data-help="Habilitados no app: com envio automático ligado. Ativos e pausados: a situação do anúncio no Mercado Livre. Estoque baixo: 5 ou menos. Catálogo: anúncios que disputam um catálogo.">
           <option value="all">Todos os produtos</option>
           <option value="enabled">Habilitados no app</option>
@@ -265,7 +258,7 @@
     <section class="screen hidden" data-screen="otimizador">
       <div class="screen-head">
         <h1>Otimizador</h1>
-        <p class="muted">O que fazer para lucrar mais sem prejudicar a conta. O critério é o lucro do mês — não ganhar tudo nem faturar mais. Nesta fase ele só sugere: nada muda sem o seu clique.</p>
+        <p class="muted">O que fazer para lucrar mais sem prejudicar a conta. O critério é o lucro do mês — não ganhar tudo nem faturar mais. Nesta fase ele só sugere: nada muda sem o seu clique. <button type="button" class="linklike" id="opt-goto-cfg">⚙ Ajustes do Otimizador (em Configurações)</button></p>
       </div>
       <div class="block opt-bar">
         <div class="opt-bar-row">
@@ -284,7 +277,7 @@
 
     <section class="screen hidden" data-screen="criar" id="cr-root">
       <div class="screen-head">
-        <h1>Criar Anúncio</h1>
+        <h1>Criar anúncio</h1>
         <p class="muted">Publique um anúncio novo no Mercado Livre em poucos passos — já com o envio automático configurado</p>
       </div>
       <div class="msg-vars hidden" id="cr-restore" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"></div>
@@ -579,7 +572,7 @@
     <section class="screen hidden" data-screen="falhas">
       <div class="screen-head">
         <h1>Falhas</h1>
-        <p class="muted" data-help="Mensagens automáticas que o Mercado Livre recusou ou que deram erro, com o motivo. Limpar Tudo só apaga a lista; para mandar de novo, use Reprocessar no Modo Teste.">Mensagens que não foram entregues</p>
+        <p class="muted" data-help="Mensagens automáticas que o Mercado Livre recusou ou que deram erro, com o motivo. Limpar Tudo só apaga a lista; para mandar de novo, use Reprocessar na aba Envio manual (em Pedidos).">Mensagens que não foram entregues</p>
       </div>
       <div class="toolbar">
         <button class="btn dark" id="btn-loadfail">↻ Atualizar</button>
@@ -748,7 +741,7 @@
 
     <section class="screen hidden" data-screen="chaves">
       <div class="screen-head">
-        <h1>Chaves de Produto</h1>
+        <h1>Chaves</h1>
         <p class="muted">Estoque de chaves por anúncio, com entrega automática a cada venda</p>
       </div>
       <div class="toolbar">
@@ -800,7 +793,7 @@
 
     <section class="screen hidden" data-screen="clonar">
       <div class="screen-head">
-        <h1>Clonagem de Anúncios</h1>
+        <h1>Clonar anúncios</h1>
         <p class="muted">Clone um anúncio pelo link do Mercado Livre ou copie anúncios entre as suas contas — escolhendo Clássico, Premium ou os dois, cada um com o seu preço</p>
       </div>
       <div class="cat-tabs">
@@ -861,8 +854,8 @@
 
     <section class="screen hidden" data-screen="broadcast">
       <div class="screen-head">
-        <h1>Broadcast</h1>
-        <p class="muted">Envie mensagens em massa para compradores recentes de produtos selecionados</p>
+        <h1>Mensagem em massa</h1>
+        <p class="muted">Mande uma mensagem para os compradores recentes dos anúncios que você escolher</p>
       </div>
 
       <div class="block">
@@ -906,7 +899,7 @@
           </div>
           <div class="msg-vars">
             <div class="muted small" style="margin-bottom:8px"><strong>Como funciona:</strong> o envio roda no servidor, uma mensagem por vez, com intervalo aleatório entre os limites (mínimo 1 minuto) — pode fechar o painel. Só chega a quem tem o chat da compra aberto; os demais aparecem como "chat fechado". Máximo de 300 destinatários por vez.</div>
-            <button class="btn red" id="btn-bc-send">📢 Enviar Broadcast</button>
+            <button class="btn red" id="btn-bc-send">📢 Enviar mensagem em massa</button>
           </div>
         </div>
       </div>
@@ -922,14 +915,14 @@
 
     <section class="screen hidden" data-screen="teste">
       <div class="screen-head">
-        <h1>Modo Teste</h1>
-        <p class="muted">Envie uma mensagem manualmente para 1 pedido</p>
+        <h1>Envio manual</h1>
+        <p class="muted">Mande uma mensagem ou reprocesse um pedido à mão. <strong>Tudo aqui vai de verdade para o comprador</strong> — o painel mostra quem vai receber e pede confirmação antes.</p>
       </div>
       <div class="block">
         <div class="form-grid">
-          <label data-help="A mensagem vai de verdade para o comprador desse pedido, no chat da venda, e fica no Registro do Dashboard.">ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
+          <label data-help="A mensagem vai de verdade para o comprador desse pedido, no chat da venda, e fica no Registro da tela inicial.">ID do Pedido<input id="test-order" placeholder="2000016295013912"></label>
           <label>Mensagem<textarea id="test-text" placeholder="Texto da mensagem (350 caracteres max)" maxlength="350"></textarea></label>
-          <button class="btn green" id="btn-testsend">📨 Enviar Mensagem de Teste</button>
+          <button class="btn green" id="btn-testsend">📨 Enviar ao comprador</button>
         </div>
         <div id="test-result" class="test-result"></div>
       </div>
@@ -1158,6 +1151,36 @@
           <div id="ai-faq-list" style="margin-top:8px"></div>
         </div>
 
+        <details class="agent-sec ai-fb" id="ai-fb-box">
+          <summary data-help="Se o computador da IA (agente local) estiver desligado, uma IA na nuvem responde no lugar dele, até o limite de respostas por mês que você escolher. Sem plano B, as perguntas vão para você no Telegram.">Plano B: computador da IA desligado</summary>
+          <div class="form-grid" style="margin-top:8px">
+            <label>Quem responde no lugar<select id="ai-fb-provider">
+              <option value="">Ninguém — passa para mim no Telegram</option>
+              <option value="workers_ai">IA do Cloudflare (Workers AI — sem chave)</option>
+              <option value="openai">OpenAI (ChatGPT)</option>
+              <option value="anthropic">Anthropic (Claude)</option>
+              <option value="openai_compat">Outro compatível com OpenAI</option>
+            </select></label>
+            <label id="ai-fb-model-row">Modelo <span class="muted small">(em branco: o padrão do provedor)</span><input type="text" id="ai-fb-model" placeholder="ex.: gpt-4o-mini"></label>
+            <label id="ai-fb-url-row" class="hidden">URL base<input type="text" id="ai-fb-url" placeholder="https://…/v1"></label>
+            <label id="ai-fb-key-row">Chave de API do plano B<input type="password" id="ai-fb-key" autocomplete="off" placeholder="deixe em branco para manter a atual"></label>
+            <label data-help="Depois desse número de respostas no mês, o plano B para e as perguntas voltam a ir para você — assim o gasto tem teto. Zera no dia 1.">Limite por mês (respostas)<input type="number" id="ai-fb-cap" min="1" max="5000" value="100"></label>
+          </div>
+          <div class="muted small" id="ai-fb-status" style="margin-top:6px"></div>
+          <div class="toolbar" style="margin-top:8px"><button class="btn ghost sm" type="button" id="btn-ai-fb-test">🧪 Testar plano B</button></div>
+          <div id="ai-fb-test-result" style="margin-top:8px"></div>
+        </details>
+
+        <details class="agent-sec ai-tq" id="ai-tq-box">
+          <summary data-help="Uma lista fixa de perguntas que você roda sempre que trocar de modelo, de provedor ou de regras — para comparar as respostas novas com as da rodada anterior antes de deixar a IA responder sozinha. Nada é enviado a comprador nenhum.">Perguntas-teste (comparar antes de trocar)</summary>
+          <label style="display:block;margin-top:8px">Uma pergunta por linha (até 20)<textarea id="ai-tq-list" rows="5" style="width:100%;margin-top:4px" placeholder="Consegue enviar hoje?&#10;Funciona no Mac?&#10;Emite nota fiscal?"></textarea></label>
+          <div class="toolbar" style="margin-top:8px">
+            <button class="btn dark sm" type="button" id="btn-ai-tq-run">▶ Rodar perguntas-teste</button>
+            <span class="muted small" id="ai-tq-progress"></span>
+          </div>
+          <div id="ai-tq-result" class="ai-tq-result"></div>
+        </details>
+
         <div class="toolbar" style="margin-top:14px">
           <button class="btn green" id="btn-ai-save">Salvar configuração de IA</button>
           <button class="btn dark" id="btn-ai-test" data-help="Faz uma pergunta de exemplo e mostra o que a IA responderia e se enviaria sozinha. Nada é enviado a nenhum comprador.">🧪 Testar IA</button>
@@ -1313,6 +1336,37 @@
       </div>
 
       <!-- Backup/Restore -->
+      <div class="block" id="opt-cfg-block">
+        <div class="block-head"><h2 data-help="Margem mínima, limites da reputação e o resumo semanal no Telegram que o Otimizador usa. Ficavam numa aba do próprio Otimizador — agora ficam aqui, com os outros ajustes.">Otimizador</h2></div>
+        <div id="opt-cfg-body"><div class="muted small">Carregando…</div></div>
+      </div>
+
+      <div class="block danger-zone" id="maint-block">
+        <div class="block-head"><h2 data-help="Ações que apagam ou zeram coisas. Ficavam no topo da tela inicial, ao lado do botão de ligar — agora ficam aqui, longe de um clique sem querer.">Manutenção</h2></div>
+        <p class="muted small">Cada botão pede confirmação antes. Nenhum mexe em credenciais, anúncios, mensagens configuradas nem no histórico de pedidos.</p>
+        <div class="action-bar">
+        <button class="btn red-dim" id="btn-zerar" data-help="Zera os contadores antigos (os da versão anterior da tela inicial). Não mexe em mensagens, fila nem pedidos.">Zerar contadores</button>
+        <button class="btn red-dim" id="btn-clearqueue" data-help="Tira da fila as vendas que ainda esperam mensagens. Elas NÃO recebem as mensagens que faltam nem a confirmação automática.">Limpar fila</button>
+        <button class="btn red-dim" id="btn-reset" data-help="Apaga contadores, fila, falhas e o log. Não mexe em credenciais, produtos, mensagens nem no histórico de pedidos.">Recomeçar do zero</button>
+        </div>
+      </div>
+
+      <div class="block" id="security-block">
+        <div class="block-head"><h2 data-help="A senha que abre este painel e por quanto tempo o Registro guarda nomes e mensagens de compradores.">Segurança e privacidade</h2></div>
+        <div class="form-grid">
+          <div class="pw-source muted small" id="pw-source"></div>
+          <label data-help="Pelo menos 12 caracteres. Depois de trocar, este navegador continua conectado; nos outros, entre com a senha nova.">Nova senha do painel<input type="password" id="pw-new" autocomplete="new-password" minlength="12" placeholder="Mínimo de 12 caracteres"></label>
+          <label>Repita a nova senha<input type="password" id="pw-new2" autocomplete="new-password"></label>
+          <button class="btn blue" id="btn-pw-save">🔒 Trocar senha</button>
+        </div>
+        <div class="form-grid" style="margin-top:16px">
+          <label data-help="Depois desse prazo, o Registro apaga sozinho as perguntas, mensagens e nomes de compradores. Guarde só pelo tempo que você precisa (LGPD).">Guardar o Registro por<select id="act-keep">
+            <option value="30">30 dias</option><option value="90">90 dias</option><option value="180">180 dias</option><option value="365">1 ano</option>
+          </select></label>
+          <button class="btn ghost" id="btn-act-keep">Salvar prazo</button>
+        </div>
+      </div>
+
       <div class="block">
         <div class="block-head"><h2 data-help="Cópia de segurança dos seus dados. Com o Telegram conectado, um backup também chega lá toda semana.">Backup e Restauração</h2></div>
         <p class="muted small">Exporte todos os dados (produtos, mensagens, templates, histórico) ou restaure de um backup anterior.</p>
@@ -1349,6 +1403,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6392"></script>
+<script src="app.js?v=6400"></script>
 </body>
 </html>
