@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6410">
+<link rel="stylesheet" href="style.css?v=6420">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -332,6 +332,7 @@
           <label data-help="Até 60 caracteres. Comece pelo que o comprador digita na busca: produto, marca, modelo e a principal característica.">Título principal <span class="muted small" id="cr-title-count">0/60</span> <button class="cr-ai-one" type="button" id="btn-cr-ai-title1" title="Sugerir o título com IA">✨</button>
             <input id="cr-title" maxlength="60" placeholder="Produto + marca + modelo + principal característica">
           </label>
+          <div id="cr-title-score" class="cr-title-score"></div>
           <div class="cr-vars">
             <div class="cr-vars-head">
               <div><strong class="small">Variações de título</strong> <span class="muted small">— opcional: cada variação vira mais um anúncio do mesmo produto</span></div>
@@ -370,7 +371,7 @@
           <div id="cr-ship-me2" class="cr-ship hidden">
             <label class="cr-check"><input type="checkbox" id="cr-free-ship"> <span data-help="Você paga o frete do comprador. No Mercado Envios, a partir de R$ 79 o frete grátis é obrigatório; abaixo disso, é opcional. O frete estimado aparece ao lado do preço e sai do que você recebe.">Frete grátis para o comprador <span class="muted small">(você paga o frete)</span></span></label>
             <div class="muted small" id="cr-free-note"></div>
-            <div class="cr-sub" style="margin-top:10px" data-help="Tamanho e peso da embalagem já fechada. O Mercado Livre usa para calcular o frete.">Medidas do pacote <span class="muted small" id="cr-pkg-note"></span></div>
+            <div class="cr-sub" style="margin-top:10px" data-help="Tamanho e peso da embalagem já fechada. O Mercado Livre usa para calcular o frete.">Medidas do pacote <button class="cr-ai-one cr-g-one" type="button" data-g-attr="pkg" title="Pesquisar as medidas e o peso da embalagem deste produto no Google" aria-label="Pesquisar as medidas no Google">🔍</button> <span class="muted small" id="cr-pkg-note"></span></div>
             <div class="cr-pkg-grid">
               <label>Altura (cm)<input id="cr-pkg-h" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
               <label>Largura (cm)<input id="cr-pkg-w" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
@@ -819,7 +820,7 @@
         <div id="clonel-list" class="clonel-list"></div>
         <div class="clonel-opts">
           <label data-help="Em qual das suas contas o anúncio novo será criado.">Conta destino<select id="clonel-target"></select></label>
-          <label data-help="Pausado deixa o anúncio desligado para você revisar antes de vender (recomendado). Ativo já fica à venda.">Criar como<select id="clonel-mode"><option value="paused">Pausado (recomendado)</option><option value="active">Ativo</option></select></label>
+          <label data-help="Pausado: o anúncio é criado desligado, para você conferir fotos, preço e estoque antes de vender — nada é vendido com algum dado errado. Depois é só ativar em Produtos (ou no Mercado Livre). Ativo: já entra à venda assim que é criado.">Criar como<select id="clonel-mode"><option value="paused">Pausado (recomendado)</option><option value="active">Ativo</option></select></label>
           <label data-help="A garantia informada nos anúncios criados a partir de um catálogo, que não trazem a garantia do vendedor.">Garantia nos anúncios de catálogo<select id="clonel-warranty">
             <option value="seller">Garantia do vendedor — 90 dias</option>
             <option value="factory">Garantia de fábrica — 12 meses</option>
@@ -827,7 +828,8 @@
           </select></label>
           <button class="btn green" id="btn-clonel-start">📋 Clonar</button>
         </div>
-        <p class="muted small" style="margin-top:8px">Os anúncios são criados 1 por minuto, em segundo plano — pode fechar o painel.</p>
+        <p class="muted small" id="clonel-mode-note" style="margin-top:8px"></p>
+        <p class="muted small" style="margin-top:4px">Os anúncios são criados 1 por minuto, em segundo plano — pode fechar o painel.</p>
       </div>
 
       <div class="block hidden" id="clonea">
@@ -1408,6 +1410,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6410"></script>
+<script src="app.js?v=6420"></script>
 </body>
 </html>

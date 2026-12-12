@@ -1054,7 +1054,7 @@ a:hover { text-decoration: underline; }
 .cr-var-count { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
 .cr-var .icon-btn { width: 34px; height: 34px; flex-shrink: 0; }
 .cr-title-opts { display: grid; gap: 6px; }
-.cr-sugg { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; padding: 6px 8px 6px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; }
+.cr-sugg { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px; align-items: center; padding: 6px 8px 6px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; }
 .cr-sugg-text { font-size: 13px; overflow-wrap: anywhere; }
 .cr-formats { display: grid; gap: 8px; }
 .cr-format {
@@ -1099,7 +1099,7 @@ a:hover { text-decoration: underline; }
   .cr-format { grid-template-columns: 1fr auto; }
   .cr-fmt-fee { grid-column: 1 / -1; }
   .cr-match { grid-column: 1 / -1; justify-self: start; }
-  .cr-sugg { grid-template-columns: 1fr 1fr; }
+  .cr-sugg { grid-template-columns: auto 1fr 1fr; }
   .cr-sugg-text { grid-column: 1 / -1; }
   .cr-sugg .cr-var-count { display: none; }
   .cr-sugg .btn { justify-content: center; }
@@ -1246,7 +1246,7 @@ a:hover { text-decoration: underline; }
 }
 
 /* ─── v6.32: Clássico / Premium e explicações do preço para ganhar ─── */
-.cat-chip.prem { background: rgba(191,90,242,.16); color: #c77dff; font-weight: 600; }
+.cat-chip.prem { background: rgba(191,90,242,.16); color: #d39bff; font-weight: 600; }
 [data-theme="light"] .cat-chip.prem { color: #8e3fc0; background: rgba(175,82,222,.12); }
 /* v6.41: on the green row of the 1st place the chips need a little more contrast */
 tr.win .cat-chip.prem, .catm-who .cat-chip.prem { color: #d6a1ff; }
@@ -1802,3 +1802,29 @@ svg.bi { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentC
 /* v6.41: the order archive line in Estatísticas */
 .an-arch { margin-top: 8px; line-height: 1.6; }
 .an-arch .btn { margin-left: 4px; }
+
+/* ── v6.42 ─────────────────────────────────────────────────────────────── */
+/* 🔍 beside each field: the same small box as ✨ */
+.cr-g-one { margin-left: 3px !important; }
+/* a light "obrigatório" under the required fields; amber while still empty */
+.cr-req-hint { display: block; margin-top: 3px; font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: .01em; }
+.cr-attr.req.empty .cr-req-hint { color: var(--warning-text); }
+.cr-attr.req.empty :is(input, select) { border-color: color-mix(in srgb, var(--warning) 45%, var(--border-strong)); }
+/* the same product on Mercado Livre, beside the price */
+.cr-price-hint:empty { display: none; }
+.cr-mkt { line-height: 1.6; }
+.cr-mkt-label { color: var(--muted); }
+.cr-mkt-link { font-weight: 600; text-decoration: none; padding: 0 3px; border-radius: 4px; }
+.cr-mkt-link:hover { text-decoration: underline; background: var(--surface-3); }
+.cr-mkt-acts { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 4px; }
+.clone-mkt { flex: 1 1 100%; margin-top: 6px; }
+.clone-ship-note { margin-top: 4px; }
+/* title checklist */
+.cr-title-score { margin-top: -4px; min-height: 0; }
+.cr-title-score:empty { display: none; }
+.cr-tscore { display: inline-block; border: 0; cursor: pointer; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.5; white-space: nowrap; font-family: inherit; }
+.cr-tscore.ok { background: rgba(0,166,80,.14); color: var(--ok-text); }
+.cr-tscore.warn { background: rgba(255,140,0,.15); color: var(--warning-text); }
+.cr-tscore.bad { background: rgba(229,53,43,.14); color: var(--danger-text); }
+.cr-tscore:hover { filter: brightness(1.15); }
+.cr-tscore-wrap { display: inline; }

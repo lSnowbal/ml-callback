@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.41';
+  const PANEL_VERSION = '6.42';
   // v6.40: the product name in one place (rename: here, in the worker and in the agent)
   const APP_NAME = 'ML Auto Sender';
   document.querySelectorAll('[data-app-name]').forEach(n => { n.textContent = APP_NAME; });
@@ -2073,11 +2073,23 @@
   // m = { lt, prices:{}, manual:{}, from:{}, base:{type, price}, econ, allowSame }
   // from[t]: what an automatic price mirrors — 'base' (the original listing) or the other type
   const cloneBaseType = m => m.base.type === 'gold_pro' ? 'gold_pro' : 'gold_special';
+  // v6.42: with no reference price (a catalog product nobody sells now) the suggestion
+  // keeps what is there instead of emptying the field; true = something was suggested
   function cloneSuggest(m, t) {
     m.from = m.from || {};
-    if (t === cloneBaseType(m)) { m.prices[t] = m.base.price; m.from[t] = null; return; }
+    if (!(m.base.price > 0)) return false;
+    if (t === cloneBaseType(m)) { m.prices[t] = m.base.price; m.from[t] = null; return true; }
     m.prices[t] = cloneAdapt(m.econ, t, cloneNetOf(m.econ, cloneBaseType(m), m.base.price)?.left) || m.base.price;
     m.from[t] = 'base';
+    return true;
+  }
+  // the price of t that leaves the same per sale as the other type (like Criar Anúncio)
+  function cloneMatch(m, t) {
+    const other = t === 'gold_special' ? 'gold_pro' : 'gold_special';
+    const a = cloneAdapt(m.econ, t, cloneNetOf(m.econ, other, Number(m.prices[other]) || 0)?.left);
+    if (!a) return false;
+    m.prices[t] = a; m.manual[t] = false; m.from = m.from || {}; m.from[t] = other;
+    return true;
   }
   function cloneDefaults(m) {
     ['gold_special', 'gold_pro'].forEach(t => { if (!m.manual[t]) cloneSuggest(m, t); });
@@ -2094,17 +2106,22 @@
     const inputs = {}, outs = {};
     const text = t => {
       const price = Number(m.prices[t]) || 0;
-      if (!(price > 0)) return 'Digite o preço.';
+      if (!(price > 0)) return m.base.price > 0 ? 'Digite o preço.' : 'Digite o preço (sem preço de referência: ninguém vende este produto agora).';
       const n = cloneNetOf(m.econ, t, price);
       if (!n) return 'Não consegui a tarifa do Mercado Livre agora.';
-      const parts = [`sobra ~${catBrl(n.left)}${n.net == null ? ' antes do frete' : ''} por venda`, `tarifa ${catBrl(n.fee)}${n.ship ? ` + frete ${catBrl(n.ship)}` : ''}`];
+      // v6.42: the shipping Mercado Livre charges you, when it could be calculated
+      const shipTxt = price < 79 ? 'frete pago pelo comprador (abaixo de R$ 79)' : n.ship != null ? `frete ${catBrl(n.ship)}` : 'frete não calculado';
+      const parts = [`sobra ~${catBrl(n.left)}${n.net == null ? ' antes do frete' : ''} por venda`, `tarifa ${catBrl(n.fee)} + ${shipTxt}`];
       const from = (m.from || {})[t];
-      if (!m.manual[t] && from) parts.push(`adaptado: deixa a mesma sobra ${from === 'base' ? 'do anúncio original' : `do ${LT_OF[from]}`}`);
+      if (!m.manual[t] && from) parts.push(`adaptado: deixa a mesma sobra ${from === 'base' ? (m.baseLabel || 'do anúncio original') : `do ${LT_OF[from]}`}`);
       return parts.join(' · ');
     };
+    const matches = {};
     const refresh = () => cloneTypes(m).forEach(t => {
       if (outs[t]) outs[t].textContent = text(t);
       if (inputs[t] && document.activeElement !== inputs[t]) inputs[t].value = m.prices[t] ? String(m.prices[t]) : '';
+      const other = t === 'gold_special' ? 'gold_pro' : 'gold_special';
+      matches[t]?.classList.toggle('hidden', !(cloneTypes(m).includes(other) && Number(m.prices[other]) > 0));
     });
     const draw = () => {
       fields.innerHTML = '';
@@ -2124,10 +2141,17 @@
           }
           refresh(); if (onChange) onChange();
         });
-        const adapt = el('button', { class: 'btn ghost sm', type: 'button', title: 'Voltar ao preço sugerido (a mesma sobra do original)' }, '↺ sugerido');
-        adapt.onclick = () => { m.manual[t] = false; cloneSuggest(m, t); refresh(); if (onChange) onChange(); };
+        const adapt = el('button', { class: 'btn ghost sm', type: 'button', title: m.baseTip || 'Voltar ao preço sugerido (a mesma sobra do original)' }, '↺ sugerido');
+        adapt.onclick = () => {
+          if (!(m.base.price > 0)) { toast('Sem preço de referência: ninguém vende este produto no catálogo agora — digite o preço.', 'warn', 6000); return; }
+          m.manual[t] = false; cloneSuggest(m, t); refresh(); if (onChange) onChange();
+        };
+        // v6.42: like Criar Anúncio — the price that leaves the same per sale as the other type
+        const match = el('button', { class: 'btn ghost sm hidden', type: 'button', title: `Calcula o preço do ${LT_OF[t]} para sobrar o mesmo valor por venda que no ${LT_OF[other]}` }, `= mesmo líquido do ${LT_OF[other]}`);
+        match.onclick = () => { if (!cloneMatch(m, t)) { toast('Não consegui calcular agora (falta a tarifa do Mercado Livre).', 'warn'); return; } refresh(); if (onChange) onChange(); };
+        matches[t] = match;
         inputs[t] = input; outs[t] = el('div', { class: 'muted small clone-net' });
-        fields.appendChild(el('div', { class: 'clone-pfield' }, el('label', { class: 'clone-field' }, el('span', {}, `Preço ${LT_OF[t]} (R$)`), input), adapt, outs[t]));
+        fields.appendChild(el('div', { class: 'clone-pfield' }, el('label', { class: 'clone-field' }, el('span', {}, `Preço ${LT_OF[t]} (R$)`), input), adapt, match, outs[t]));
       });
       refresh();
     };
@@ -2137,14 +2161,40 @@
       cloneDefaults(m); draw(); if (onChange) onChange();
     };
     draw();
+    // v6.42: how the shipping was calculated, and the same product on Mercado Livre
+    const sh = m.econ?.ship_src;
+    if (sh === 'categoria' || sh === 'catalogo') box.appendChild(el('div', { class: 'muted small clone-ship-note' },
+      `Frete calculado pelo Mercado Livre com ${sh === 'catalogo' ? 'as medidas do catálogo' : 'a medida comum desta categoria'}${m.econ.ship_dims ? ` (${m.econ.ship_dims.replace(',', ' cm, ')} g)` : ''} — o valor real depende do seu pacote.`));
+    if (m.market) box.appendChild(cloneMarketLine(m));
     return box;
   }
+  function cloneMarketLine(m) {
+    const v = m.market, line = el('div', { class: 'small cr-mkt clone-mkt' });
+    const link = (href, label, title) => el('a', { href, target: '_blank', rel: 'noopener', class: 'cr-mkt-link', title }, label);
+    if (!v.count) {
+      line.append(el('span', { class: 'muted' }, 'Ninguém mais vende este produto no catálogo agora. '), v.url ? link(v.url, 'ver a página do produto ↗', 'Abre o Mercado Livre em outra aba') : '');
+      return line;
+    }
+    const m0 = v.min || {}, how = [LT_OF[m0.type] || '', m0.free_shipping ? 'frete grátis' : '', m0.full ? 'Full' : ''].filter(Boolean).join(', ');
+    line.append(el('span', { class: 'cr-mkt-label' }, `📊 ${v.count} outro${v.count > 1 ? 's' : ''} vendedor${v.count > 1 ? 'es' : ''}: `), 'média ', el('strong', {}, catBrl(v.avg)),
+      ' · mais barato ', el('strong', {}, catBrl(m0.price)), ' ', link(m0.url, '↗', 'Abrir o anúncio mais barato, para conferir se é o mesmo produto'),
+      how ? el('span', { class: 'muted' }, ` (${how})`) : '', ' ', v.url ? link(v.url, 'ver todos ↗', 'Abre a página do produto no Mercado Livre') : '');
+    return line;
+  }
 
+  // v6.42: what "Pausado" means, in plain words under the options
+  function cloneModeNote() {
+    const n = $('clonel-mode-note'); if (!n) return;
+    n.textContent = ($('clonel-mode')?.value || 'paused') === 'paused'
+      ? 'Pausado: os anúncios são criados desligados, para você conferir fotos, preço e estoque antes de vender — nada é vendido com algum dado errado. Depois é só ativar em Produtos (ou no Mercado Livre).'
+      : 'Ativo: os anúncios já entram à venda assim que são criados.';
+  }
   // ── by link ──
   async function cloneAddLinks() {
     const ta = $('clonel-input');
-    const lines = String(ta?.value || '').split(/\s+/).map(x => x.trim()).filter(x => /MLB/i.test(x)).slice(0, 15);
-    if (!lines.length) { toast('Cole pelo menos um link do Mercado Livre (com MLB…)', 'warn'); return; }
+    // v6.42: short links too (mercadolivre.com/sec/…, meli.la/…)
+    const lines = String(ta?.value || '').split(/\s+/).map(x => x.trim()).filter(x => /MLB|mercadoli[vb]re\.com|meli\.la\//i.test(x)).slice(0, 15);
+    if (!lines.length) { toast('Cole pelo menos um link do Mercado Livre', 'warn'); return; }
     ta.value = '';
     const rows = lines.map(input => ({ key: `l${++state.cloneSeq}`, input, status: 'loading', info: null, model: null, qty: 1 }));
     state.cloneLinks.push(...rows);
@@ -2159,7 +2209,13 @@
       row.status = info.can_clone ? 'ready' : 'blocked';
       if (info.can_clone) {
         const bt = info.source_type === 'gold_pro' ? 'gold_pro' : 'gold_special';
-        row.model = { lt: bt, prices: {}, manual: {}, from: {}, base: { type: bt, price: Number(info.price) || 0 }, econ: { fees: info.fees, ship: info.ship }, allowSame: false };
+        // v6.42: a catalog product without a listing behind the link: the reference is
+        // the 1st place, else the cheapest other seller
+        const ref = Number(info.price) || info.market?.min?.price || 0;
+        const catRef = info.kind === 'catalog' && !info.source_item;
+        row.model = { lt: bt, prices: {}, manual: {}, from: {}, base: { type: bt, price: ref }, econ: { fees: info.fees, ship: info.ship, ship_src: info.ship_src, ship_dims: info.ship_dims },
+          allowSame: false, market: info.kind === 'catalog' ? info.market || null : null,
+          baseLabel: catRef ? 'da referência' : '', baseTip: catRef ? `Voltar ao preço de referência (${info.winner_price ? 'o do 1º lugar' : 'o mais barato'} no catálogo)` : '' };
         cloneDefaults(row.model);
         row.qty = (info.kind === 'own' || info.kind === 'acct') && info.stock > 0 ? info.stock : 1;
       }
@@ -2807,6 +2863,7 @@
     $$('[data-clone-tab]').forEach(b => b.addEventListener('click', () => cloneTab(b.dataset.cloneTab)));
     on('btn-clonel-add', 'click', cloneAddLinks);
     on('btn-clonel-start', 'click', startLinkClone);
+    on('clonel-mode', 'change', cloneModeNote); cloneModeNote();
     on('clonel-input', 'keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); cloneAddLinks(); } });
     on('clone-search', 'input', renderCloneProducts);
     on('btn-load-inbox', 'click', loadInbox);
@@ -5866,6 +5923,7 @@
   // create is redrawn (titles × formats) and the draft is saved.
   function crOnEdit(e) {
     if (e && e.target && e.target.closest && e.target.closest('#cr-batch')) { crAutosave(); return; }
+    if (e && e.target && e.target.closest && e.target.closest('#cr-attrs-block')) crReqEmpty();
     let changed = false;
     for (const k of Object.keys(state.cr.batchRes)) if (['valid', 'invalid'].includes(state.cr.batchRes[k].status)) { delete state.cr.batchRes[k]; changed = true; }
     clearTimeout(state.cr.batchT);
@@ -6096,9 +6154,11 @@
       if (!a.new_required) continue;
       const w = document.querySelector(`#cr-attrs-block [data-attr="${a.id}"]`)?.closest('.cr-attr');
       const star = w?.querySelector('.cr-req-star');
-      if (w) w.classList.toggle('req', crReq(a));
+      if (w) { w.classList.toggle('req', crReq(a)); if (!crReq(a)) w.classList.remove('empty'); }
       if (star) star.textContent = crReq(a) ? ' *' : '';
+      w?.querySelector('.cr-req-hint')?.classList.toggle('hidden', !crReq(a));
     }
+    crReqEmpty();
   }
   function crRenderAttrs(cat, cur) {
     const req = $('cr-attrs-required'), more = $('cr-attrs-more');
@@ -6113,6 +6173,8 @@
     $('cr-attrs-more-count').textContent = rest.length ? `(${rest.length})` : '';
     const gt = attrs.find(a => a.id === 'GTIN');
     $('cr-gtin-note')?.classList.toggle('hidden', !gt);
+    crReqEmpty();
+    crMarketRender();
   }
 
   function crAttrInput(a, cur) {
@@ -6120,6 +6182,7 @@
     wrap.appendChild(el('span', { class: 'cr-attr-name' }, a.name, el('span', { class: 'cr-req-star' }, crReq(a) ? ' *' : ''),
       a.catalog_required && !crReq(a) ? el('span', { class: 'cr-rec', title: 'Não é obrigatório para criar o anúncio. Ajuda a ligar o anúncio ao catálogo do Mercado Livre e a aparecer nos filtros.' }, 'recomendado') : '',
       el('button', { type: 'button', class: 'cr-ai-one', title: 'Preencher este campo com IA', 'data-ai-attr': a.id }, '✨'),
+      el('button', { type: 'button', class: 'cr-ai-one cr-g-one', title: `Pesquisar "${a.name}" deste produto no Google`, 'aria-label': `Pesquisar ${a.name} no Google`, 'data-g-attr': a.id }, '🔍'),
       el('span', { class: 'cr-src hidden', 'data-src-for': a.id })));
     let input;
     const vals = a.values || [];
@@ -6154,8 +6217,38 @@
       if (cur) input.value = na ? 'N/A' : (cur.value_name || (vals.find(v => String(v.id) === String(cur.value_id))?.name || ''));
     }
     wrap.appendChild(input);
+    if (crReq(a) || a.new_required) wrap.appendChild(el('span', { class: 'cr-req-hint' + (crReq(a) ? '' : ' hidden') }, 'obrigatório'));
     if (a.hint) wrap.appendChild(el('span', { class: 'muted small' }, a.hint));
     return wrap;
+  }
+  // v6.42: a required field still empty shows its "obrigatório" in amber
+  function crReqEmpty() {
+    document.querySelectorAll('#cr-attrs-block .cr-attr.req').forEach(w => {
+      const inp = w.querySelector('[data-attr]');
+      w.classList.toggle('empty', !!inp && !String(inp.value || '').trim());
+    });
+  }
+  let crReqEmptyT = 0;
+  const crReqEmptySoon = () => { clearTimeout(crReqEmptyT); crReqEmptyT = setTimeout(crReqEmpty, 0); };
+  // the product as a buyer would search it: the AI's identification, the catalog's
+  // name, brand + model, else the title
+  function crProductName() {
+    const ai = state.cr.ai || {};
+    const ident = String(ai.identified || '').split(/[,;]| — | - /)[0].trim();
+    if (ident.length >= 4) return ident;
+    if (ai.productTitle) return ai.productTitle;
+    const real = id => crAttrSrc(id) === 'generico' ? '' : crAttrVal(id);
+    const b = real('BRAND'), m = real('MODEL');
+    if (b && m) return crFold(m).includes(crFold(b)) ? m : `${b} ${m}`;
+    return $('cr-title')?.value.trim() || $('cr-predict-q')?.value.trim() || m || b || '';
+  }
+  // 🔍 beside a field: Google, with the product and the field's name
+  function crGoogleField(id) {
+    const prod = crProductName();
+    if (!prod) { toast('Digite o título do anúncio primeiro', 'warn'); return; }
+    const a = (state.cr.cat?.attributes || []).find(x => x.id === id);
+    const what = id === 'GTIN' ? 'código de barras EAN' : id === 'pkg' ? 'dimensões e peso da embalagem' : (a?.name || id);
+    window.open(`https://www.google.com/search?q=${encodeURIComponent(`${prod} ${what}`)}`, '_blank', 'noopener');
   }
 
   function crCollectAttrs() {
@@ -6184,6 +6277,51 @@
   function crTitleCount() {
     const t = $('cr-title'), c = $('cr-title-count');
     if (t && c) c.textContent = `${t.value.length}/${t.maxLength > 0 ? t.maxLength : 60}`;
+    const sc = $('cr-title-score');
+    if (t && sc) { sc.innerHTML = ''; if (t.value.trim().length >= 10) sc.appendChild(crTitleChip(t.value, { missing: true })); }
+  }
+  // v6.42: a checklist for a title (not Mercado Livre's ranking, which only exists
+  // after the listing is live): brand, model, what the product is, the room used,
+  // a main characteristic, no repeated words and none Mercado Livre asks to avoid
+  const CR_TITLE_AVOID = /\b(promo[cç][aã]o|oferta|desconto|barato|imperd[ií]vel|frete gr[aá]tis|melhor pre[cç]o|liquida[cç][aã]o|queima|envio imediato|pronta entrega|novo|nova|lacrad[oa]|garantia)\b|[!*$%#@|]|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/iu;
+  function crTitleScore(title) {
+    const max = state.cr.cat?.settings?.max_title_length || 60, t = String(title || '').trim();
+    const f = crFold(t), glued = f.replace(/[^a-z0-9]/g, '');
+    const has = s => { const x = crFold(s).replace(/[^a-z0-9]/g, ''); return x.length >= 2 && glued.includes(x); };
+    const real = id => crAttrSrc(id) === 'generico' ? '' : crAttrVal(id);
+    const ai = state.cr.ai || {};
+    const ident = String(ai.identified || '').split(/[,;]/)[0];
+    const brand = real('BRAND'), model = real('MODEL');
+    const checks = [];
+    const add = (pts, ok, label, tip) => checks.push({ pts, ok, label, tip });
+    if (brand) add(20, has(brand), 'marca', `põe a marca (${brand})`);
+    if (model) add(20, has(model) || crFold(model).split(/\s+/).filter(w => w.length >= 2).every(w => f.includes(w)), 'modelo', `põe o modelo (${model})`);
+    else if (ident) { const codes = crFold(ident).split(/[^a-z0-9]+/).filter(w => /\d/.test(w) && /[a-z]/.test(w)); if (codes.length) add(20, codes.some(c => glued.includes(c)), 'modelo', `põe o modelo (${codes[0].toUpperCase()})`); }
+    const catWord = crFold(String(state.cr.cat?.name || '').split(/[\s,]+/)[0] || '').replace(/[^a-z]/g, '');
+    if (catWord.length >= 4) add(15, f.split(/[^a-z0-9]+/).some(w => w.length >= 4 && w.slice(0, 5) === catWord.slice(0, 5)), 'o que é', `diga o que é o produto (ex.: ${state.cr.cat.name.split(/[\s,]+/)[0]})`);
+    const used = t.length / max;
+    add(15, used >= 0.75 && t.length <= max, 'tamanho', t.length > max ? `passou de ${max} caracteres` : `use mais do espaço (${t.length} de ${max})`);
+    const feats = (state.cr.cat?.attributes || []).filter(a => !['BRAND', 'MODEL', 'GTIN', 'EMPTY_GTIN_REASON', 'LINE', 'IS_KIT', 'ITEM_CONDITION'].includes(a.id) && !a.pkg)
+      .map(a => real(a.id)).filter(v => v && v.length >= 2 && v.length <= 30 && !/^(sim|não|nao|n\/a)$/i.test(v));
+    if (feats.length) add(10, feats.some(has), 'característica', 'inclua uma característica principal (cor, tamanho, capacidade…)');
+    const words = f.split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+    const rep = words.find((w, i) => words.indexOf(w) !== i);
+    add(10, !rep, 'sem repetição', rep ? `"${rep}" aparece duas vezes` : '');
+    const bad = t.match(CR_TITLE_AVOID);
+    add(10, !bad && !(t.length > 12 && t === t.toUpperCase() && /[A-Z]/.test(t)), 'sem palavras a evitar',
+      bad ? `tire "${bad[0]}" (o Mercado Livre pede para não usar no título)` : 'evite o título todo em maiúsculas');
+    const total = checks.reduce((a, c) => a + c.pts, 0), got = checks.reduce((a, c) => a + (c.ok ? c.pts : 0), 0);
+    return { score: total ? Math.round(got / total * 100) : 0, checks };
+  }
+  function crTitleChip(title, { missing = false } = {}) {
+    const r = crTitleScore(title);
+    const miss = r.checks.filter(c => !c.ok);
+    const tip = ['Nota do título (uma lista de conferência, não a posição no Mercado Livre):',
+      ...r.checks.map(c => `${c.ok ? '✓' : '✗'} ${c.label}${c.ok || !c.tip ? '' : ` — ${c.tip}`}`)].join('\n');
+    const chip = el('button', { type: 'button', class: `cr-tscore ${r.score >= 80 ? 'ok' : r.score >= 60 ? 'warn' : 'bad'}`, title: tip,
+      onclick: () => toast(miss.length ? `Nota ${r.score}. Para melhorar: ${miss.map(c => c.tip || c.label).join(' · ')}` : `Nota ${r.score}: o título tem tudo o que a lista confere.`, miss.length ? 'warn' : 'ok', 9000) }, `nota ${r.score}`);
+    if (!missing || !miss.length) return chip;
+    return el('span', { class: 'cr-tscore-wrap' }, chip, el('span', { class: 'muted small' }, ` falta: ${miss.map(c => c.label).join(', ')}`));
   }
 
   function crWarrantyUI() {
@@ -6771,11 +6909,16 @@
   // ── Fotos: redimensiona no navegador (máx. 1920 px, JPEG) e envia ao ML ──
   async function crResize(file) {
     const url = URL.createObjectURL(file);
+    const kind = String(file.type || '').toLowerCase();
     try {
-      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('não consegui abrir a imagem')); i.src = url; });
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i);
+        i.onerror = () => rej(new Error(/heic|heif|tiff/.test(kind) ? 'o navegador não abre esse formato (HEIC/TIFF) — abra a foto no computador, salve como JPG e envie pelo botão de fotos' : 'não consegui abrir a imagem')); i.src = url; });
       let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-      const small = Math.max(w, h) < 500;
-      const scale = Math.min(1, 1920 / Math.max(w, h));
+      // v6.42: a drawing (SVG) has no size of its own (or a tiny one): it is drawn at 1200 px
+      const vector = /svg/.test(kind);
+      if (!(w > 0 && h > 0)) { w = 1200; h = 1200; }
+      const small = !vector && Math.max(w, h) < 500;
+      const scale = vector ? 1200 / Math.max(w, h) : Math.min(1, 1920 / Math.max(w, h));
       w = Math.round(w * scale); h = Math.round(h * scale);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const ctx = c.getContext('2d');
@@ -6810,12 +6953,15 @@
     }
   }
 
-  function crAddPhotoUrl() {
+  // v6.42: a photo by its link goes through the server and becomes a JPG here, like the
+  // ones the assistant finds — any format the browser can draw (AVIF, SVG, GIF…)
+  async function crAddPhotoUrl() {
     const url = prompt('Endereço (URL) da foto — precisa começar com https://');
     if (!url) return;
-    if (!/^https:\/\/\S+$/i.test(url.trim())) { toast('URL inválida', 'warn'); return; }
-    state.cr.pictures.push({ id: '', url: url.trim() });
-    crRenderPhotos(); crAutosave();
+    const u = url.trim();
+    if (!/^https:\/\/\S+$/i.test(u)) { toast('URL inválida', 'warn'); return; }
+    if (state.cr.pictures.some(p => p.src === u || p.url === u)) { toast('Essa foto já está no anúncio', 'warn'); return; }
+    await crImportPhotos([{ url: u, host: crHost(u), kind: 'other' }]);
   }
 
   function crRenderPhotos() {
@@ -7139,7 +7285,7 @@
         use.addEventListener('click', () => { $('cr-title').value = o; state.cr.titleRaw = false; crTitleCount(); row.remove(); crOnEdit(); });
         const add = el('button', { class: 'btn dark sm' }, '+ Variação');
         add.addEventListener('click', () => { if (crAddVar(o)) row.remove(); });
-        row.append(el('span', { class: 'cr-sugg-text' }, o), el('span', { class: 'muted small cr-var-count' }, String(o.length)), use, add);
+        row.append(el('span', { class: 'cr-sugg-text' }, o), el('span', { class: 'muted small cr-var-count', title: 'Quantidade de caracteres (o Mercado Livre aceita até 60)' }, `${o.length}/${state.cr.cat?.settings?.max_title_length || 60}`), crTitleChip(o), use, add);
         box.appendChild(row);
       });
     } catch (e) { toast(e.message, 'err', 7000); }
@@ -7189,7 +7335,7 @@
     for (const a of state.cr.cat?.attributes || []) { if (a.pkg) continue; const v = crAttrVal(a.id); if (v && (all || !crAttrAuto(a.id)) && crAttrSrc(a.id) !== 'generico') m[a.name] = v; }
     return m;
   }
-  function crClearField(id) { const inp = document.querySelector(`#cr-attrs-block [data-attr="${id}"]`); if (inp) inp.value = ''; crClearSrc(id); }
+  function crClearField(id) { const inp = document.querySelector(`#cr-attrs-block [data-attr="${id}"]`); if (inp) inp.value = ''; crClearSrc(id); crReqEmptySoon(); }
   // the brand written in the title, when it is one of the category's brands — instant, no AI
   const CR_NOT_BRAND = /^(kit|pro|max|mini|plus|smart|ultra|super|top|new|novo|nova|digital|camera|led|usb|hd|full|preto|branco|original|premium|generic[oa]|outr[oa]s?|sem marca)$/;
   function crBrandFromTitle() {
@@ -7411,7 +7557,7 @@
     if (state.cr.pictures.length !== before) crRenderPhotos();
     document.querySelectorAll('#cr-attrs-block .cr-src[data-src="catalogo"]:not(.hidden)').forEach(b => crClearField(b.getAttribute('data-src-for')));
     crBrandFromTitle(); // the brand you wrote in the title still holds
-    const ph = $('cr-price-hint'); if (ph) ph.innerHTML = '';
+    state.cr.market = null; crMarketRender();
   }
   function crNotThisProduct() {
     const ai = state.cr.ai;
@@ -7424,7 +7570,8 @@
   }
 
   // put one value in its field; returns true when something was filled
-  function crApplyValue(a, v, force) {
+  function crApplyValue(a, v, force) { const ok = crApplyValue0(a, v, force); if (ok) crReqEmptySoon(); return ok; }
+  function crApplyValue0(a, v, force) {
     const inp = document.querySelector(`#cr-attrs-block [data-attr="${a.id}"]`);
     if (!inp || !v) return false;
     if (!force && crAttrHas(a.id) && !crAttrAuto(a.id)) return false;
@@ -7578,7 +7725,7 @@
       crAIStatus('Terminando as fotos…');
       const ph = await photosP;
       if (stale()) return;
-      crPriceHint();
+      crMarketLoad();
       crAISummary(r, ph.photos, ph.cands, d);
       crAIStatus('');
     } catch (e) { if (!stale()) { crAIStatus(e.message, 'err'); toast(e.message, 'err', 8000); } }
@@ -7675,14 +7822,80 @@
     } catch (e) { toast(e.message, 'err', 7000); crAIStatus(''); }
     finally { btn.disabled = false; btn.textContent = label; }
   }
-  // the catalog's lowest price, as a reference next to the price
-  function crPriceHint() {
+  // v6.42: the same product on Mercado Livre — average and cheapest of OTHER sellers,
+  // with a link to check it is exactly the same product. Exact through the catalog
+  // (the confirmed product or the barcode); without it, listings of the same category
+  // with the same model in the title.
+  function crMarketParams() {
+    const ai = state.cr.ai || {};
+    const pid = ai.research?.catalog?.chosen?.product_id || ai.productId || '';
+    const gtin = crGtinOk(crAttrVal('GTIN').replace(/\D/g, '')) ? crAttrVal('GTIN').replace(/\D/g, '') : '';
+    const brand = crAttrSrc('BRAND') === 'generico' ? '' : crAttrVal('BRAND');
+    return { pid, gtin, q: crProductName().slice(0, 120), brand: /^gen[eé]ric/i.test(brand) ? '' : brand };
+  }
+  async function crMarketLoad() {
+    const box = $('cr-price-hint'); if (!box || !state.cr.cat) return;
+    const { pid, gtin, q, brand } = crMarketParams();
+    if (!pid && !gtin && q.length < 3) { toast('Digite o título (ou escolha o produto do catálogo) primeiro', 'warn'); return; }
+    const key = JSON.stringify([state.cr.cat.id, pid, gtin, q, brand, crCond()]);
+    const seq = state.cr.marketSeq = (state.cr.marketSeq || 0) + 1;
+    state.cr.market = { key, loading: true };
+    crMarketRender();
+    let v;
+    try {
+      const qs = new URLSearchParams({ category_id: state.cr.cat.id, condition: crCond() });
+      if (pid) qs.set('product_id', pid);
+      if (gtin) qs.set('gtin', gtin);
+      if (q) qs.set('q', q);
+      if (brand) qs.set('brand', brand);
+      v = await api(`/api/create/market?${qs}`);
+    } catch (e) { v = { error: e.message }; }
+    if (seq !== state.cr.marketSeq) return;
+    state.cr.market = { key, v };
+    crMarketRender();
+  }
+  function crMarketUse(price) {
+    const cls = $('cr-fmt-classic'), useP = !cls?.checked && $('cr-fmt-premium')?.checked;
+    const inp = $(useP ? 'cr-price-premium' : 'cr-price');
+    if (!inp) return;
+    inp.value = String(price);
+    if (!useP && cls) cls.checked = true;
+    crFormatUI(); crFees(); crOnEdit();
+  }
+  function crMarketRender() {
     const box = $('cr-price-hint'); if (!box) return;
     box.innerHTML = '';
-    const ch = state.cr.ai.research?.catalog?.chosen;
-    if (!ch?.min_price) return;
-    box.append(el('span', {}, `Referência: o menor preço deste produto no catálogo do ML é ${crBrl(ch.min_price)} (${ch.offers} vendedor(es)). `),
-      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { const p = $('cr-price'); p.value = String(ch.min_price); $('cr-fmt-classic').checked = true; crFormatUI(); crFees(); crOnEdit(); } }, `Usar ${crBrl(ch.min_price)} no Clássico`));
+    if (!state.cr.cat) return;
+    const mk = state.cr.market, v = mk?.v;
+    const link = (href, label, title) => el('a', { href, target: '_blank', rel: 'noopener', class: 'cr-mkt-link', title }, label);
+    const again = label => el('button', { class: 'btn ghost sm', type: 'button', onclick: crMarketLoad }, label);
+    // stale: another product, barcode or condition since the last look
+    const { pid, gtin, q, brand } = crMarketParams();
+    const fresh = mk && mk.key === JSON.stringify([state.cr.cat.id, pid, gtin, q, brand, crCond()]);
+    if (!mk || (!fresh && !mk.loading)) { box.appendChild(again('📊 Comparar com o preço no Mercado Livre')); return; }
+    if (mk.loading) { box.appendChild(el('span', { class: 'muted' }, 'Consultando o preço no Mercado Livre…')); return; }
+    if (v.error) { box.append(el('span', { class: 'muted' }, `Preço no Mercado Livre: ${v.error} `), again('↻ Tentar de novo')); return; }
+    const exact = v.source === 'catalogo';
+    if (!v.count) {
+      box.appendChild(el('span', { class: 'muted' }, exact ? 'Ninguém mais vende este produto no catálogo do Mercado Livre agora. '
+        : v.unavailable ? 'O Mercado Livre não deixou comparar os preços por aqui. ' : 'Não achei este mesmo produto à venda por outros vendedores. '));
+      if (v.url) box.appendChild(link(v.url, exact ? 'ver a página do produto ↗' : 'procurar no Mercado Livre ↗', 'Abre o Mercado Livre em outra aba'));
+      return;
+    }
+    const n = v.count, m0 = v.min || {};
+    const how = [LT_OF[m0.type] || '', m0.free_shipping ? 'frete grátis' : '', m0.full ? 'Full' : ''].filter(Boolean).join(', ');
+    box.appendChild(el('div', { class: 'cr-mkt' },
+      el('span', { class: 'cr-mkt-label' }, exact ? `📊 Este produto no catálogo do Mercado Livre — ${n} outro${n > 1 ? 's' : ''} vendedor${n > 1 ? 'es' : ''}: `
+        : `📊 Mesmo modelo no Mercado Livre — ${n} anúncio${n > 1 ? 's' : ''} (confira se é o mesmo): `),
+      el('span', {}, 'média '), el('strong', {}, crBrl(v.avg)), el('span', {}, ' · mais barato '), el('strong', {}, crBrl(m0.price)), ' ',
+      link(m0.url, '↗', 'Abrir o anúncio mais barato, para conferir se é exatamente o mesmo produto'),
+      how ? el('span', { class: 'muted' }, ` (${how})`) : ''));
+    const acts = el('div', { class: 'cr-mkt-acts' },
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => crMarketUse(m0.price) }, `Usar ${crBrl(m0.price)}`),
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => crMarketUse(v.avg) }, `Usar a média ${crBrl(v.avg)}`));
+    if (v.url) acts.appendChild(link(v.url, exact ? 'ver todos os vendedores ↗' : 'ver a busca ↗', 'Abre o Mercado Livre em outra aba'));
+    acts.appendChild(el('button', { class: 'btn ghost sm', type: 'button', title: 'Consultar de novo', onclick: crMarketLoad }, '↻'));
+    box.appendChild(acts);
   }
 
   // ── Photos: catalog and maker first; shop/other photos only with your click ──
@@ -7810,7 +8023,7 @@
     });
     bind('btn-search-test', 'click', async () => {
       const s = $('search-status');
-      try { const r = await api('/api/search/test', { method: 'POST' }); if (s) s.textContent = `✓ Funcionando — ${r.results} resultado(s). Ex.: ${r.first}`; }
+      try { const r = await api('/api/search/test', { method: 'POST' }); if (s) s.textContent = `✓ Funcionando — ${r.results} resultado(s)${r.dropped ? ` (${r.dropped} em outra língua, ignorado${r.dropped > 1 ? 's' : ''})` : ''}. Ex.: ${r.first}`; }
       catch (e) { if (s) s.textContent = `✗ ${e.message}`; }
     });
     bind('btn-search-del', 'click', async () => {
@@ -7818,11 +8031,13 @@
       try { await api('/api/search/config', { method: 'POST', body: { remove_key: true } }); toast('Chave removida', 'ok'); loadSearchCfg(); } catch (e) { toast(e.message, 'err'); }
     });
     bind('btn-cr-ai-all', 'click', crAIFillAll);
+    document.querySelector('#cr-ship-me2 [data-g-attr="pkg"]')?.addEventListener('click', e => { e.preventDefault(); crGoogleField('pkg'); });
     bind('btn-cr-photo-find', 'click', crPhotoFinder);
     bind('btn-cr-ai-title1', 'click', e => crAITitleMain(e.currentTarget));
     const root = $('cr-attrs-block');
     if (root) {
       root.addEventListener('click', e => { const b = e.target.closest('[data-ai-attr]'); if (b) { e.preventDefault(); crAIOne(b.getAttribute('data-ai-attr'), b); } });
+      root.addEventListener('click', e => { const b = e.target.closest('[data-g-attr]'); if (b) { e.preventDefault(); crGoogleField(b.getAttribute('data-g-attr')); } });
       // typing in a field: it is yours now, the source badge goes away
       // (the assistant fills the fields without firing events, so any event here is you)
       const mine = e => { const w = e.target.closest('.cr-attr'); const inp = w?.querySelector('[data-attr]'); if (inp && !e.target.closest('[data-ai-attr]')) crClearSrc(inp.getAttribute('data-attr')); };
@@ -7835,7 +8050,8 @@
     const ask = state.cr.ai?.ask;
     state.cr.ai = CR_AI0();
     if (ask) ask(null); // a "É este?" waiting for an answer is cancelled
-    ['cr-ai-cands', 'cr-ai-summary', 'cr-price-hint'].forEach(id => { const b = $(id); if (b) b.innerHTML = ''; });
+    ['cr-ai-cands', 'cr-ai-summary'].forEach(id => { const b = $(id); if (b) b.innerHTML = ''; });
+    state.cr.market = null; state.cr.marketSeq = (state.cr.marketSeq || 0) + 1; crMarketRender();
     crAIStatus('');
     const pf = $('cr-photo-finder'); if (pf) { pf.innerHTML = ''; pf.classList.add('hidden'); }
     ['cr-ai-url', 'cr-ai-gtin', 'cr-ai-notes'].forEach(id => { if ($(id)) $(id).value = ''; });
