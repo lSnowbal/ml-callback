@@ -874,7 +874,7 @@ a:hover { text-decoration: underline; }
 .cr-unit > * { min-width: 0; box-sizing: border-box; }
 .cr-attr { min-width: 0; }
 .cr-sender { margin-top: 8px; transition: opacity .15s; }
-.cr-sender.dim { opacity: .5; }
+.cr-sender.dim input, .cr-sender.dim select, .cr-sender.dim textarea { opacity: .7; } /* v6.41: labels keep their contrast */
 .cr-msgs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cr-errors { margin: 8px 0 0 18px; line-height: 1.6; }
 .cr-errors li { margin-bottom: 4px; }
@@ -1061,7 +1061,8 @@ a:hover { text-decoration: underline; }
   display: grid; grid-template-columns: minmax(170px, 240px) auto 1fr auto; gap: 8px 14px; align-items: center;
   padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); transition: opacity .15s;
 }
-.cr-format.off { opacity: .6; border-style: dashed; }
+.cr-format.off { border-style: dashed; }
+.cr-format.off input { opacity: .7; } /* v6.41: the text of the unchosen format stays readable */
 #cr-root .form-grid label.cr-fmt-check { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; font-size: 13px; font-weight: 400; color: var(--text); }
 #cr-root .form-grid label.cr-fmt-check input[type=checkbox] { display: inline-block; width: 18px; height: 18px; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--accent-2); }
 .cr-fmt-check > span { display: grid; line-height: 1.3; }
@@ -1156,6 +1157,11 @@ a:hover { text-decoration: underline; }
 .q-thumb { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: #fff; flex-shrink: 0; }
 .q-item { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-text { font-size: 14px; overflow-wrap: anywhere; }
+.q-status { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: 1px; border: 1px solid currentColor; }
+.q-status.warn { color: var(--warning-text); }
+.q-status.bad { color: var(--danger-text); }
+.q-inactive { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-strong); border-left: 3px solid var(--warning); font-size: 13px; line-height: 1.45; }
+.q-inactive-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .q-card textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .q-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ord-acts { white-space: nowrap; }
@@ -1242,6 +1248,10 @@ a:hover { text-decoration: underline; }
 /* ─── v6.32: Clássico / Premium e explicações do preço para ganhar ─── */
 .cat-chip.prem { background: rgba(191,90,242,.16); color: #c77dff; font-weight: 600; }
 [data-theme="light"] .cat-chip.prem { color: #8e3fc0; background: rgba(175,82,222,.12); }
+/* v6.41: on the green row of the 1st place the chips need a little more contrast */
+tr.win .cat-chip.prem, .catm-who .cat-chip.prem { color: #d6a1ff; }
+[data-theme="light"] tr.win .cat-chip.prem, [data-theme="light"] .catm-who .cat-chip.prem { color: #7a2fb0; }
+[data-theme="light"] tr.win .cat-chip.ok { color: #0f5f27; }
 .cat-chip.classic { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .cat-chip.guess { background: transparent; box-shadow: none; border: 1px dashed currentColor; padding: 1px 7px; }
 .catm-sub, .cat-modal-sub, .catd-mine-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
@@ -1413,6 +1423,15 @@ a:hover { text-decoration: underline; }
 .cr-ai-cand img { width: 36px; height: 36px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
 .cr-ai-cand span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cr-ai-summary { display: grid; gap: 3px; margin-top: 8px; line-height: 1.5; }
+/* v6.41: "É este o produto?" — the fill waits for the answer */
+.cr-ai-ask { display: grid; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--accent-2, #0a84ff); background: var(--surface); }
+.cr-ai-ask .cr-ai-cand { background: var(--surface-2); }
+.cr-ai-cand .cr-ai-cand-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cr-ai-cand .cr-ai-cand-name span { flex: none; }
+.cr-ai-tip { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,140,0,.10); border-left: 3px solid var(--warning); line-height: 1.7; }
+.cr-ai-tip .btn { margin: 2px 0; }
+.cr-rec { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 500; line-height: 1.6; vertical-align: middle;
+  background: rgba(10,132,255,.12); color: var(--accent-2-text); }
 .cr-ai-one { border: 0; background: transparent; cursor: pointer; font-size: 13px; padding: 0 3px; border-radius: 6px; line-height: 1.3; }
 .cr-ai-one:hover { background: var(--surface-3); }
 .cr-ai-one:disabled { opacity: .5; cursor: default; }
@@ -1775,3 +1794,11 @@ svg.bi { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentC
 .seg-help { display: inline-flex; align-items: center; vertical-align: middle; margin-left: 4px; }
 .help-legend { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%;
   border: 1px solid var(--border-strong); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 1; vertical-align: 1px; }
+/* v6.41: when the catalog numbers were read from Mercado Livre */
+.cat-age { margin: 4px 0 8px; }
+.cat-age.old { color: var(--warning-text); font-weight: 500; }
+.catm-comp .cat-age { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.catd-top .cat-age { margin: 0; align-self: center; }
+/* v6.41: the order archive line in Estatísticas */
+.an-arch { margin-top: 8px; line-height: 1.6; }
+.an-arch .btn { margin-left: 4px; }

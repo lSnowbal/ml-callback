@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#0f0f10">
 <title>ML Auto Sender</title>
-<link rel="stylesheet" href="style.css?v=6400">
+<link rel="stylesheet" href="style.css?v=6410">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2330d158' d='M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -241,6 +241,7 @@
           <button class="btn dark" id="btn-catm-refresh">↻ Atualizar</button>
           <span class="muted small" id="catm-count"></span>
         </div>
+        <div class="muted small cat-age" id="catm-age"></div>
         <div id="catm-summary" class="catm-summary"></div>
         <div id="catm-list" class="catm-list scroll-list"></div>
       </div>
@@ -319,6 +320,7 @@
           <input id="cr-ai-gtin" placeholder="Código de barras" inputmode="numeric" maxlength="14" aria-label="Código de barras">
           <button class="btn green" id="btn-cr-ai-all" type="button">✨ Preencher tudo com IA</button>
         </div>
+        <div id="cr-ai-search-tip" class="cr-ai-tip small hidden"></div>
         <div id="cr-ai-status" class="small"></div>
         <div id="cr-ai-cands" class="cr-ai-cands"></div>
         <div id="cr-ai-summary" class="small cr-ai-summary"></div>
@@ -636,10 +638,11 @@
           <span class="an-filterline"><span id="an-filter-label" class="small"></span>
             <button class="btn ghost sm hidden" id="btn-an-clear-filter">✕ Limpar filtro</button></span>
         </div>
+        <div id="an-arch" class="an-arch muted small"></div>
       </div>
 
       <div id="an-body">
-        <div id="an-empty" class="block muted small">Escolha um período para ver a análise. Os pedidos vêm direto do Mercado Livre — nada é gravado no Worker.</div>
+        <div id="an-empty" class="block muted small">Escolha um período para ver a análise. Os pedidos dos últimos 12 meses vêm direto do Mercado Livre; os meses mais antigos vêm do arquivo de pedidos (veja acima).</div>
         <div id="an-results" class="hidden">
           <div id="an-kpis" class="an-kpis"></div>
           <p id="an-out" class="small an-out"></p>
@@ -1190,15 +1193,17 @@
 
       <!-- Web search for the listing assistant (v6.35) -->
       <div class="block" id="search-block">
-        <div class="block-head"><h2 data-help="Opcional. Deixa o assistente do Criar Anúncio procurar fotos e o código de barras do produto na web. A busca envia só o nome do produto.">Busca na web (fotos e códigos de barras)</h2></div>
-        <p class="muted small">Opcional. O assistente do Criar Anúncio já usa o catálogo do Mercado Livre e a página que você colar. Com uma chave de busca ele também procura fotos no Google Imagens e o código de barras na web. A busca envia só o nome do produto.</p>
+        <div class="block-head"><h2 data-help="Deixa a IA do Criar Anúncio conferir as especificações do produto na internet antes de preencher, e procurar fotos e o código de barras. A busca envia só o nome do produto.">Busca na web (especificações, fotos e códigos de barras)</h2></div>
+        <p class="muted small">Sem a busca, a IA do Criar Anúncio só usa o que já sabe — com um modelo pequeno no computador, ela erra ou deixa campos vazios. Com a busca ligada, ela lê as especificações na internet (e o site do fabricante) antes de preencher, e acha fotos e o código de barras. A busca envia só o nome do produto. Cada "Preencher tudo" usa de 1 a 3 buscas.</p>
         <ol class="muted small" style="margin:10px 0 0 18px;line-height:1.7">
-          <li>Crie uma conta em <a href="https://serper.dev" target="_blank" rel="noopener">serper.dev</a> (2.500 buscas grátis, sem cartão) e copie a <em>API key</em>. Cada "Preencher tudo" usa de 1 a 3 buscas.</li>
-          <li>Cole abaixo, clique em <strong>Salvar</strong> e depois em <strong>Testar</strong>.</li>
+          <li>Escolha um serviço grátis e crie a conta: <a href="https://app.tavily.com" target="_blank" rel="noopener">Tavily</a> (1.000 buscas por mês, sem cartão — também acha fotos), <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener">Ollama</a> (a mesma conta do Ollama do seu computador; só texto, sem fotos) ou <a href="https://serper.dev" target="_blank" rel="noopener">Serper</a> (resultados do Google; 2.500 buscas grátis, uma vez só).</li>
+          <li>Copie a chave (<em>API key</em>), cole abaixo, clique em <strong>Salvar</strong> e depois em <strong>Testar</strong>.</li>
         </ol>
         <div class="form-grid" style="margin-top:10px">
-          <label class="muted small" data-help="Serper usa os resultados do Google; o Brave tem índice próprio. Os dois têm uma cota grátis.">Serviço
+          <label class="muted small" data-help="Tavily: 1.000 buscas grátis por mês, sem cartão. Ollama: grátis com a conta do Ollama, só texto. Serper: resultados do Google, 2.500 grátis uma vez. Brave: índice próprio, hoje pede cartão.">Serviço
             <select id="search-provider" style="display:block;width:100%;margin-top:4px">
+              <option value="tavily">Tavily — 1.000 buscas grátis por mês</option>
+              <option value="ollama">Ollama — grátis com a sua conta (só texto)</option>
               <option value="serper">Serper — resultados do Google</option>
               <option value="brave">Brave Search</option>
             </select>
@@ -1403,6 +1408,6 @@
   </div>
 </div>
 
-<script src="app.js?v=6400"></script>
+<script src="app.js?v=6410"></script>
 </body>
 </html>

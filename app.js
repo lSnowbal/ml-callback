@@ -5,7 +5,7 @@
   'use strict';
 
   const DEFAULT_WORKER = 'https://crimson-heart-bac6.michaelvmardegam.workers.dev';
-  const PANEL_VERSION = '6.40';
+  const PANEL_VERSION = '6.41';
   // v6.40: the product name in one place (rename: here, in the worker and in the agent)
   const APP_NAME = 'ML Auto Sender';
   document.querySelectorAll('[data-app-name]').forEach(n => { n.textContent = APP_NAME; });
@@ -528,6 +528,11 @@
     $$('.screen').forEach(s => s.classList.toggle('hidden', s.dataset.screen !== name));
     try {
       if (name === 'produtos' && state.products.length === 0) loadProducts();
+      else if (name === 'produtos' && !state.catLoading) {
+        // v6.41: the catalog chips (ganhando/perdendo, preço para ganhar) older than 10 min are read again
+        const old = state.products.filter(p => p.catalog_listing && state.catInfo[p.id] && catOld(state.catInfo[p.id].at)).map(p => p.id);
+        if (old.length && old.length <= 40) catLoad(old, false);
+      }
       if (name === 'pedidos') loadOrders();
       if (name === 'falhas') loadFails();
       if (name === 'mensagens') { loadTemplates(); loadMessagesScreen(); }
@@ -3142,7 +3147,7 @@
     msg: ['✉️', 'Mensagem automática'], receipt: ['📄', 'Recibo enviado'],
     confirm: ['✔️', 'Venda confirmada (entrega + qualificação positiva)'], price: ['🏷', 'Preço alterado'],
     item: ['🛠', 'Anúncio alterado'], item_new: ['🆕', 'Anúncio criado'], broadcast: ['📢', 'Mensagem em massa enviada'],
-    kb: ['💾', 'Resposta guardada na base da IA'],
+    kb: ['💾', 'Resposta guardada na base da IA'], q_del: ['🗑', 'Pergunta excluída'], arch_del: ['🗄', 'Arquivo de pedidos apagado'],
   };
   const ACT_GROUP = { answers: ['q_ans', 'chat_ans'], items: ['item', 'item_new'], pass: ['pass', 'late'] };
   const ACT_BY = {
@@ -3173,6 +3178,8 @@
     const q = lbl => e.q ? L.push([lbl, e.q]) : 0;
     switch (e.k) {
       case 'q_ans': q('Pergunta'); L.push(['Resposta publicada', e.a || '']); break;
+      case 'q_del': q('Pergunta'); L.push(['Por quê', 'o anúncio não estava ativo — o Mercado Livre não aceita resposta']); break;
+      case 'arch_del': L.push(['Meses apagados', String(e.n ?? 0)]); break;
       case 'chat_ans': q('Comprador escreveu'); L.push(['Resposta enviada', e.a || '']); if (e.note) L.push(['Obs.', e.note]); break;
       case 'pass':
         q(e.kind === 'question' ? 'Pergunta' : 'Comprador escreveu');
@@ -3717,7 +3724,8 @@
     const known = cat.filter(p => state.catInfo[p.id] && !state.catInfo[p.id].error).length;
     bar.innerHTML = '';
     bar.appendChild(el('span', {}, `🏷 ${cat.length} anúncio(s) de catálogo`));
-    if (known) bar.appendChild(el('span', { class: 'muted small' }, ` · ${n('winning')} ganhando · ${n('competing')} perdendo${n('sharing_first_place') ? ` · ${n('sharing_first_place')} dividindo` : ''}${known < cat.length ? ` · ${cat.length - known} sem verificar` : ''}`));
+    const oldest = Math.min(...cat.map(p => Number(state.catInfo[p.id]?.at) || Infinity));
+    if (known) bar.appendChild(el('span', { class: 'muted small' }, ` · ${n('winning')} ganhando · ${n('competing')} perdendo${n('sharing_first_place') ? ` · ${n('sharing_first_place')} dividindo` : ''}${known < cat.length ? ` · ${cat.length - known} sem verificar` : ''}${Number.isFinite(oldest) ? ` · lido ${catAgeText(oldest)}` : ''}`));
     const b = el('button', { class: 'btn ghost sm' }, state.catLoading ? 'Verificando…' : '↻ Ver preço para ganhar');
     b.disabled = state.catLoading;
     b.onclick = () => catLoad(cat.map(p => p.id), true);
@@ -3850,6 +3858,8 @@
       box.appendChild(el('div', { class: 'muted small' }, e.status === 429 ? e.message : `Não consegui carregar as perguntas: ${e.message}`));
     }
   }
+  // the listing's status, when it is not active (Mercado Livre only takes answers on active listings)
+  const Q_STATUS = { paused: ['pausado', 'warn'], closed: ['finalizado', 'bad'], under_review: ['em revisão', 'warn'], inactive: ['inativo', 'bad'], not_found: ['excluído', 'bad'] };
   function renderQuestions(qs) {
     const box = $('q-list');
     box.innerHTML = '';
@@ -3858,9 +3868,51 @@
       const card = el('div', { class: 'q-card' });
       const head = el('div', { class: 'q-head' });
       if (/^https:\/\//.test(q.thumbnail || '')) head.appendChild(el('img', { src: q.thumbnail, alt: '', class: 'q-thumb', loading: 'lazy' }));
-      head.appendChild(el('div', {}, el('div', { class: 'q-item' }, q.item_title || q.item_id), el('div', { class: 'muted small' }, `${q.item_id} · ${formatDate(q.date)}`)));
+      const st = Q_STATUS[q.item_status] || (q.item_status && q.item_status !== 'active' ? Q_STATUS.inactive : null);
+      const titleLine = el('div', { class: 'q-item' }, q.item_title || (q.item_status === 'not_found' ? 'Anúncio excluído ou indisponível' : `Anúncio ${q.item_id}`));
+      if (st) titleLine.appendChild(el('span', { class: `q-status ${st[1]}` }, st[0]));
+      head.appendChild(el('div', {}, titleLine, el('div', { class: 'muted small' }, `${q.item_id} · ${formatDate(q.date)}`)));
       card.appendChild(head);
       card.appendChild(el('div', { class: 'q-text' }, `“${q.text}”`));
+      // v6.41: only an active listing takes answers — say so before the seller types one
+      const gone = () => { card.remove(); if (!box.querySelector('.q-card')) renderQuestions([]); };
+      const showInactive = (msg) => {
+        if (card.querySelector('.q-inactive')) return;
+        const paused = q.item_status === 'paused';
+        const note = el('div', { class: 'q-inactive' },
+          el('div', {}, msg || (paused
+            ? 'Este anúncio está pausado, e o Mercado Livre só aceita resposta em anúncio ativo. Reative o anúncio para responder, ou exclua a pergunta.'
+            : q.item_status === 'not_found' ? 'Este anúncio foi excluído ou não está mais visível: a pergunta não pode ser respondida. Exclua a pergunta para tirá-la da lista.'
+            : 'Este anúncio não está ativo (finalizado ou em revisão), e o Mercado Livre só aceita resposta em anúncio ativo. Exclua a pergunta para tirá-la da lista.')));
+        const row = el('div', { class: 'q-inactive-acts' });
+        if (paused || !q.item_status) {
+          const re = el('button', { class: 'btn dark sm' }, '▶ Reativar o anúncio');
+          re.onclick = async () => {
+            if (!(await confirm('Reativar o anúncio', `O anúncio ${q.item_title || q.item_id} volta a aparecer para os compradores. Depois disso, responda a pergunta.`, 'Reativar'))) return;
+            re.disabled = true;
+            try {
+              await api('/api/catalog/action', { method: 'POST', body: { item_id: q.item_id, action: 'activate' } });
+              q.item_status = 'active'; note.remove();
+              card.querySelector('.q-status')?.remove();
+              toast('Anúncio reativado — agora é só responder', 'ok');
+            } catch (e) { toast(e.message, 'err', 8000); re.disabled = false; }
+          };
+          row.appendChild(re);
+        }
+        const del = el('button', { class: 'btn red-dim sm' }, '🗑 Excluir a pergunta');
+        del.onclick = async () => {
+          if (!(await confirm('Excluir a pergunta', `“${q.text}” sai do anúncio e da lista. Isso não pode ser desfeito.`, 'Excluir', true))) return;
+          del.disabled = true;
+          try {
+            await api('/api/questions/delete', { method: 'POST', body: { question_id: q.id, question_text: q.text, item_id: q.item_id, item_title: q.item_title } });
+            toast('Pergunta excluída', 'ok'); gone();
+          } catch (e) { toast(e.message, 'err', 8000); del.disabled = false; }
+        };
+        row.appendChild(del);
+        note.appendChild(row);
+        card.insertBefore(note, card.querySelector('.q-text').nextSibling);
+      };
+      if (st) showInactive();
       if (q.suggestion) card.appendChild(el('div', { class: 'muted small' }, `🤖 Sugestão da IA${q.reason ? ` (${q.reason})` : ''} — revise e responda:`));
       const ta = el('textarea', { rows: '3', maxlength: '2000', placeholder: 'Sua resposta (fica pública no anúncio — sem links, telefone ou e-mail)' });
       ta.value = q.suggestion || '';
@@ -3891,9 +3943,13 @@
             try { const k = await api('/api/ai/kb/add', { method: 'POST', body: { q: q.text, a: text } }); toast(k.updated ? 'Respondida — e a resposta foi atualizada na base da IA' : 'Respondida e salva na base da IA', 'ok'); }
             catch (e) { toast(`Respondida, mas não salvou na base: ${e.message}`, 'warn', 7000); }
           } else toast('Pergunta respondida', 'ok');
-          card.remove();
-          if (!box.querySelector('.q-card')) renderQuestions([]);
-        } catch (e) { toast(e.message, 'err', 7000); send.disabled = false; }
+          gone();
+        } catch (e) {
+          send.disabled = false;
+          if (e.data?.code === 'item_inactive') { if (!q.item_status || q.item_status === 'active') q.item_status = ''; showInactive(e.message); }
+          else if (e.data?.code === 'answered' || e.data?.code === 'gone') { toast(e.message, 'warn', 8000); gone(); return; }
+          toast(e.message, 'err', 9000);
+        }
       };
       acts.append(sug, kb, send);
       if (/^https:\/\//.test(q.permalink || '')) acts.appendChild(el('a', { class: 'btn ghost sm', href: q.permalink, target: '_blank', rel: 'noopener' }, 'Ver anúncio ↗'));
@@ -3904,6 +3960,60 @@
 
   // ════════════ TELA CATÁLOGO (ganhadores e pesquisa) ════════════
   state.catTabName = 'mine'; state.catMineAt = 0; state.catMineLoading = false; state.catDetail = null; state.catDetailFrom = null;
+  // ── v6.41: every catalog number says when it was read from Mercado Livre; with the
+  // screen open, what is older than 10 min is read again by itself (never while you
+  // are typing a price). Before, the screen kept what it read when it was opened.
+  const CAT_STALE_MS = 10 * 60 * 1000;
+  function catAgeText(at) {
+    const t = Number(at) || 0;
+    if (!t) return '';
+    const min = Math.max(0, Math.floor((Date.now() - t) / 60000));
+    const d = new Date(t), hh = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (min < 1) return `agora (${hh})`;
+    if (min < 60) return `às ${hh} (há ${min} min)`;
+    if (min < 1440) return `às ${hh} (há ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''})`;
+    return `em ${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hh}`;
+  }
+  const catOld = at => !at || Date.now() - Number(at) > CAT_STALE_MS;
+  // the oldest number on the screen says how fresh the screen is
+  function catMineOldest() {
+    const ats = state.products.filter(p => p.catalog_listing).map(p => Number(state.catInfo[p.id]?.at) || 0).filter(Boolean);
+    return ats.length ? Math.min(...ats) : 0;
+  }
+  function catAgeRender() {
+    const a = $('catm-age');
+    if (a) {
+      const at = catMineOldest();
+      a.textContent = state.catMineLoading || !at ? '' : `Dados do Mercado Livre lidos ${catAgeText(at)} — com esta tela aberta, atualiza sozinho a cada 10 min.`;
+      a.classList.toggle('old', !!at && catOld(at));
+    }
+    const d = $('catd-age');
+    if (d && state.catDetail?.at) {
+      d.textContent = `Dados lidos ${catAgeText(state.catDetail.at)}${catOld(state.catDetail.at) ? ' — clique em ↻ Atualizar para ver como está agora' : ''}`;
+      d.classList.toggle('old', catOld(state.catDetail.at));
+    }
+    document.querySelectorAll('#catm-list [data-comp-at]').forEach(x => {
+      const at = Number(x.dataset.compAt);
+      x.firstChild.textContent = `Lista lida ${catAgeText(at)} `;
+      x.classList.toggle('old', catOld(at));
+    });
+  }
+  const catEditing = () => {
+    const a = document.activeElement;
+    return !!(document.querySelector('#catm-list .cat-pedit') || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#catm-list')));
+  };
+  function catFreshTick() {
+    if (document.hidden) return;
+    catAgeRender();
+    if (state.currentScreen !== 'catalogo' || state.catTabName !== 'mine' || state.catMineLoading || catEditing()) return;
+    const at = catMineOldest();
+    if (!at || !catOld(at)) return;
+    // the open competitor lists older than 10 min load again too
+    for (const [pid, c] of Object.entries(state.catProd)) if (c?.at && catOld(c.at) && !c.busy) delete state.catProd[pid];
+    catMineLoad(false);
+  }
+  setInterval(catFreshTick, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) catFreshTick(); });
   const REP_COLOR = { '5_green': ['#00a650', 'verde'], '4_light_green': ['#7ac943', 'verde-clara'], '3_yellow': ['#f5c400', 'amarela'], '2_orange': ['#ff8c00', 'laranja'],
     '1_red': ['#e5352b', 'vermelha'], GREEN: ['#00a650', 'verde'], LIGHT_GREEN: ['#7ac943', 'verde-clara'], YELLOW: ['#f5c400', 'amarela'], ORANGE: ['#ff8c00', 'laranja'], RED: ['#e5352b', 'vermelha'] };
   const POWER = { platinum: 'MercadoLíder Platinum', gold: 'MercadoLíder Gold', silver: 'MercadoLíder' };
@@ -4099,6 +4209,7 @@
     const rows = cat.filter(p => (f === 'all' || st(p) === f) && (!q || (p.title || '').toLowerCase().includes(q) || p.id.toLowerCase().includes(q)))
       .sort((a, b) => (CAT_ORDER[st(a)] ?? 4) - (CAT_ORDER[st(b)] ?? 4) || (a.title || '').localeCompare(b.title || ''));
     const c = $('catm-count'); if (c) c.textContent = `${rows.length} de ${cat.length}`;
+    catAgeRender();
     if (!rows.length) { list.appendChild(el('div', { class: 'cat-empty muted' }, 'Nada com esse filtro.')); return; }
     rows.forEach(p => list.appendChild(catMineCard(p)));
   }
@@ -4231,6 +4342,9 @@
       return box;
     }
     const v = c.v;
+    const at = Number(v.at || c.at) || 0;
+    if (at) box.appendChild(el('div', { class: 'muted small cat-age', 'data-comp-at': String(at) }, `Lista lida ${catAgeText(at)} `,
+      el('button', { class: 'btn ghost sm', type: 'button', title: 'Ler a lista de novo no Mercado Livre', onclick: () => catCompLoad(pid, true) }, '↻')));
     if (v.children?.length) { box.appendChild(el('div', { class: 'muted small' }, 'Este catálogo é uma família (cores, tamanhos…): abra "Otimizar e ver concorrentes" para escolher a variação.')); return box; }
     const comps = v.competitors || [];
     if (!comps.length) { box.appendChild(el('div', { class: 'muted small' }, 'O Mercado Livre não informou a lista de concorrentes deste catálogo.')); return box; }
@@ -4423,7 +4537,9 @@
     if (state.catDetailFrom === 'mine') top.appendChild(el('button', { class: 'btn ghost sm', onclick: () => catTab('mine') }, '← Meus catálogos'));
     top.appendChild(el('button', { class: 'btn ghost sm', onclick: () => catOpenProduct(v.id, { fresh: true, focus: state.catFocus }) }, '↻ Atualizar'));
     if (/^https:\/\//.test(v.permalink || '')) top.appendChild(el('a', { class: 'btn ghost sm', href: v.permalink, target: '_blank', rel: 'noopener' }, 'Abrir no Mercado Livre ↗'));
+    if (v.at) top.appendChild(el('span', { class: 'muted small cat-age', id: 'catd-age' }));
     det.appendChild(top);
+    if (v.at) setTimeout(catAgeRender, 0);
     const head = el('div', { class: 'catd-head' });
     if (/^https:\/\//.test(v.thumbnail || '')) head.appendChild(el('img', { src: v.thumbnail, alt: '', class: 'catd-img', loading: 'lazy' }));
     head.appendChild(el('div', {}, el('h2', {}, v.name), el('div', { class: 'muted small' }, `Catálogo ${v.id}${v.total ? ` · ${v.total} anúncio(s) disputando` : ''}`)));
@@ -4918,6 +5034,10 @@
           el('span', { class: 'muted small' }, ` · ${c.platform === 'darwin' ? 'Mac' : c.platform === 'win32' ? 'Windows' : c.platform || 'computador'}${c.version ? ` · agente v${c.version}` : ''}`
             + `${c.default_model ? ` · modelo ${c.default_model}` : ''} · ${ago < 60 ? `visto há ${ago} min` : `visto ${new Date(c.seen).toLocaleString('pt-BR')}`}`)));
       });
+      // v6.41: the new agent fills listings faster (one context size: the model is not reloaded between jobs)
+      const oldAg = recent.filter(c => c.version && verNum(c.version) < 6041).map(c => c.host);
+      if (oldAg.length) list.appendChild(el('div', { class: 'agent-warn' },
+        `⬆ Há uma versão nova do agente (6.41): a IA do computador preenche anúncios bem mais rápido. Para atualizar ${oldAg.join(', ')}, rode o comando de instalação de novo (abaixo, em Mac ou Windows).`));
       if ((st.active_computers || 0) > 1) list.appendChild(el('div', { class: 'agent-warn' },
         `⚠ ${st.active_computers} computadores com o agente ligado. Eles dividem as perguntas e você não sabe qual respondeu — deixe só um (no outro, use "Desinstalar" em "Código do agente e desinstalar").`));
     }
@@ -5629,7 +5749,7 @@
   // O rascunho fica salvo neste navegador enquanto você preenche.
   state.cr = { mode: 'copy', cat: null, draft: null, pictures: [], templateTerms: [], seller: null, fees: [], uploading: 0,
     vars: [], batchSel: new Map(), batchRes: {}, feeCache: new Map(), feeSeq: 0, netBy: {}, pendingSender: null,
-    busy: '', gen: 0, keyCfg: null };
+    busy: '', gen: 0, keyCfg: null, productQ: '', titleRaw: false };
   const CR_DRAFT_KEY = 'mlas_create_draft';
   const CR_MAX_BATCH = 10, CR_MAX_VARS = 5, CR_GAP_MS = 1500;
   // os dois formatos de anúncio: cada um com o seu preço
@@ -5645,7 +5765,7 @@
   const SHIP_LABEL = { not_specified: 'Sem envio pelo ML (produto digital / combinar)', me2: 'Mercado Envios', me1: 'Mercado Envios 1', custom: 'Frete personalizado' };
 
   async function initCreate() {
-    api('/api/search/config').then(c => { const h = $('cr-ai-prov'); if (h) h.textContent = c.enabled ? `busca na web ligada (${c.provider === 'brave' ? 'Brave' : 'Google via Serper'})` : 'busca na web desligada — ligue em Configurações para buscar fotos no Google'; }).catch(() => {});
+    api('/api/search/config').then(crSearchNote).catch(() => {});
     if (!state.products.length) { try { state.products = await api('/api/products'); } catch (e) { /* lista vazia */ } }
     crSetMode(state.cr.mode);
     crRenderCopyList();
@@ -5680,6 +5800,26 @@
     }
   }
 
+  // v6.41: without the web search the AI only knows what it remembers — say so where it matters
+  const SEARCH_NAME = { serper: 'Google via Serper', brave: 'Brave', tavily: 'Tavily', ollama: 'Ollama' };
+  function crSearchNote(c) {
+    const h = $('cr-ai-prov'), tip = $('cr-ai-search-tip');
+    state.cr.search = c || {};
+    if (h) h.textContent = c.enabled ? `busca na web ligada (${SEARCH_NAME[c.provider] || c.provider})` : 'busca na web desligada';
+    if (!tip) return;
+    tip.innerHTML = '';
+    tip.classList.toggle('hidden', !!c.enabled);
+    if (c.enabled) return;
+    tip.append(el('span', {}, 'A busca na web está desligada: a IA só usa o que já sabe e pode errar ou deixar campos vazios. '),
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => gotoCfg('search-block', 'search-key') }, 'Ligar a busca (grátis)'), ' ',
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
+        const t = ($('cr-title')?.value || $('cr-predict-q')?.value || '').trim();
+        if (!t) { toast('Escreva o nome do produto primeiro', 'warn'); return; }
+        window.open(`https://www.google.com/search?q=${encodeURIComponent(`${t} especificações`)}`, '_blank', 'noopener');
+        toast('Achou a página do fabricante? Cole o link em "Link da página do produto" e clique em Preencher.', 'ok', 8000);
+      } }, '🔎 Pesquisar no Google'));
+  }
+
   function wireCreateHandlers() {
     $$('[data-cr-start]').forEach(b => b.addEventListener('click', () => crSetMode(b.dataset.crStart)));
     bind('cr-copy-search', 'input', crRenderCopyList);
@@ -5699,12 +5839,13 @@
       crShipUI(); crFees();
     });
     bind('cr-free-ship', 'change', () => { crShipUI(); crFees(); });
-    bind('cr-condition', 'change', () => crFees());
+    bind('cr-condition', 'change', () => { crReqMarks(); crFees(); });
     for (const [k] of CR_PKG) bind(`cr-pkg-${k}`, 'input', () => { state.cr.pkgFromCat = false; crShipUI(); clearTimeout(state.cr.feeT); state.cr.feeT = setTimeout(crFees, 700); });
     bind('btn-cr-ai-attrs', 'click', crAIFillAttrs);
     bind('btn-cr-predict', 'click', crPredict);
     bind('cr-predict-q', 'keydown', e => { if (e.key === 'Enter') crPredict(); });
-    bind('cr-title', 'input', crTitleCount);
+    // typing in the title: it is yours now (the AI no longer swaps it for its suggestion)
+    bind('cr-title', 'input', () => { state.cr.titleRaw = false; crTitleCount(); });
     bind('btn-cr-addphoto', 'click', () => $('cr-photo-file')?.click());
     bind('cr-photo-file', 'change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; crAddPhotos(f); });
     bind('btn-cr-photo-url', 'click', crAddPhotoUrl);
@@ -5770,14 +5911,52 @@
       if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, 'O Mercado Livre não sugeriu categorias. Tente descrever o produto de outro jeito.')); return; }
       box.appendChild(el('div', { class: 'muted small', style: 'margin:6px 0' }, 'Escolha a categoria (a primeira é a mais provável):'));
       list.forEach((c, i) => {
-        const b = el('button', { class: 'cr-cat-opt' + (i === 0 ? ' best' : ''), onclick: () => {
-          if (!$('cr-title').value) $('cr-title').value = q.slice(0, 60);
-          crSelectCategory(c.category_id, c.attributes || []);
-        } });
+        const b = el('button', { class: 'cr-cat-opt' + (i === 0 ? ' best' : ''), onclick: () => crPickCategory(q, c) });
         b.append(el('strong', {}, c.category_name || c.category_id), el('span', { class: 'muted small' }, c.path || c.domain_name || ''));
         box.appendChild(b);
       });
     } catch (e) { box.innerHTML = ''; box.appendChild(el('div', { class: 'small', style: 'color: var(--danger-text)' }, e.message)); }
+  }
+
+  // v6.41: a category picked for ANOTHER product name starts a clean listing —
+  // nothing of the previous product (title, photos, description, ficha, the AI's
+  // research and catalog match, the "Copiado de…" note, the key) goes into the new one.
+  // Picking another category for the SAME name only changes the category.
+  function crHasWork() {
+    if (!state.cr.cat) return false;
+    if (Object.values(state.cr.batchRes || {}).some(r => r && r.status === 'ok')) return false; // already published
+    const title = ($('cr-title')?.value || '').trim();
+    return !!(($('cr-desc')?.value || '').trim() || state.cr.pictures.length || state.cr.vars.length || (title && !state.cr.titleRaw)
+      || crNum($('cr-price')?.value) > 0 || crNum($('cr-price-premium')?.value) > 0);
+  }
+  function crClearProduct() {
+    state.cr.gen++;
+    state.cr.pictures = []; state.cr.templateTerms = [];
+    state.cr.vars = []; state.cr.batchSel = new Map(); state.cr.batchRes = {}; state.cr.netBy = {}; state.cr.pendingSender = null;
+    state.cr.productQ = ''; state.cr.titleRaw = false;
+    crClearSender();
+    ['cr-title', 'cr-price', 'cr-price-premium', 'cr-desc', 'cr-key', 'cr-warranty-time'].forEach(id => { if ($(id)) $(id).value = ''; });
+    if ($('cr-warranty-type')) $('cr-warranty-type').value = '';
+    if ($('cr-fmt-classic')) $('cr-fmt-classic').checked = true;
+    if ($('cr-fmt-premium')) $('cr-fmt-premium').checked = false;
+    if ($('cr-qty')) $('cr-qty').value = 1;
+    if ($('cr-title-options')) $('cr-title-options').innerHTML = '';
+    crSrcNote(null); crResult(null); crRenderPhotos(); crWarrantyUI(); crTitleCount();
+    crAIReset();
+  }
+  async function crPickCategory(q, c) {
+    if (state.cr.busy) { toast('Espere a validação/publicação em andamento terminar', 'warn'); return; }
+    if (state.cr.cat && state.cr.productQ && crFold(state.cr.productQ) === crFold(q)) { await crSelectCategory(c.category_id, c.attributes || []); return; }
+    if (crHasWork()) {
+      const cur = ($('cr-title')?.value || '').trim() || 'sem título';
+      if (!await confirm('Começar outro produto', `O rascunho atual ("${cur.slice(0, 50)}") vai ser trocado por um anúncio novo de "${q.slice(0, 50)}". Fotos, descrição, preços e ficha do produto anterior não passam para o novo.`, 'Começar o novo')) return;
+      if (state.cr.busy) return;
+    }
+    await crSelectCategory(c.category_id, c.attributes || [], null, () => {
+      crClearProduct();
+      state.cr.productQ = q; state.cr.titleRaw = true;
+      const t = $('cr-title'); t.value = q.slice(0, t.maxLength > 0 ? t.maxLength : 60); crTitleCount();
+    });
   }
 
   // Resolves true only when the form was actually filled with this category
@@ -5908,11 +6087,24 @@
       .forEach(id => $(id)?.classList.toggle('hidden', !on));
   }
 
+  // v6.41: "*" = Mercado Livre needs it to create the listing (some only for a new
+  // product); "recomendado" = it only links the listing to the catalog — never blocks.
+  const crCond = () => $('cr-condition')?.value || 'new';
+  const crReq = a => !!(a && (a.required || (a.new_required && crCond() !== 'used')));
+  function crReqMarks() {
+    for (const a of state.cr.cat?.attributes || []) {
+      if (!a.new_required) continue;
+      const w = document.querySelector(`#cr-attrs-block [data-attr="${a.id}"]`)?.closest('.cr-attr');
+      const star = w?.querySelector('.cr-req-star');
+      if (w) w.classList.toggle('req', crReq(a));
+      if (star) star.textContent = crReq(a) ? ' *' : '';
+    }
+  }
   function crRenderAttrs(cat, cur) {
     const req = $('cr-attrs-required'), more = $('cr-attrs-more');
     req.innerHTML = ''; more.innerHTML = '';
     const attrs = (cat.attributes || []).filter(a => !a.pkg);
-    const important = a => a.required || ['BRAND', 'MODEL', 'GTIN', 'EMPTY_GTIN_REASON'].includes(a.id);
+    const important = a => crReq(a) || a.new_required || a.catalog_required || ['BRAND', 'MODEL', 'GTIN', 'EMPTY_GTIN_REASON'].includes(a.id);
     const main = attrs.filter(important);
     const rest = attrs.filter(a => !important(a)).sort((a, b) => (a.relevance || 2) - (b.relevance || 2));
     main.forEach(a => req.appendChild(crAttrInput(a, cur[a.id])));
@@ -5924,8 +6116,9 @@
   }
 
   function crAttrInput(a, cur) {
-    const wrap = el('label', { class: 'cr-attr' + (a.required ? ' req' : '') });
-    wrap.appendChild(el('span', { class: 'cr-attr-name' }, a.name + (a.required ? ' *' : ''),
+    const wrap = el('label', { class: 'cr-attr' + (crReq(a) ? ' req' : '') });
+    wrap.appendChild(el('span', { class: 'cr-attr-name' }, a.name, el('span', { class: 'cr-req-star' }, crReq(a) ? ' *' : ''),
+      a.catalog_required && !crReq(a) ? el('span', { class: 'cr-rec', title: 'Não é obrigatório para criar o anúncio. Ajuda a ligar o anúncio ao catálogo do Mercado Livre e a aparecer nos filtros.' }, 'recomendado') : '',
       el('button', { type: 'button', class: 'cr-ai-one', title: 'Preencher este campo com IA', 'data-ai-attr': a.id }, '✨'),
       el('span', { class: 'cr-src hidden', 'data-src-for': a.id })));
     let input;
@@ -6145,8 +6338,9 @@
       // new starting point: the previous list of listings no longer applies
       state.cr.gen++;
       state.cr.vars = []; state.cr.batchSel = new Map(); state.cr.batchRes = {}; state.cr.pendingSender = null;
+      state.cr.productQ = ''; state.cr.titleRaw = false;
       if ($('cr-title-options')) $('cr-title-options').innerHTML = '';
-      crResult(null);
+      crResult(null); crAIReset();
       const note = el('div', { class: 'msg-vars cr-src' });
       if (d.foreign) {
         crClearSender();
@@ -6202,6 +6396,7 @@
     $('cr-restore')?.classList.add('hidden');
     crSelectCategory(saved.draft.category_id, [], saved.draft, () => {
       state.cr.gen++;
+      state.cr.productQ = ''; state.cr.titleRaw = false; crAIReset(); crSrcNote(null);
       crFillSender(saved.autosender);
       crApplyBatchState(saved);
       // a batch cut short (closed tab) may have left new listings without their Auto Sender settings
@@ -6664,8 +6859,11 @@
     if (!(d.price > 0)) return 'Informe o preço.';
     if (state.cr.pictures.some(p => p.uploading)) return 'Espere as fotos terminarem de enviar.';
     if (!d.pictures.length) return 'Adicione pelo menos uma foto.';
-    const missing = (state.cr.cat?.attributes || []).filter(a => a.required && !a.pkg && !d.attributes.some(x => x.id === a.id)).map(a => a.name);
+    const attrs = (state.cr.cat?.attributes || []).filter(a => !a.pkg);
+    const missing = attrs.filter(a => crReq(a) && !d.attributes.some(x => x.id === a.id)).map(a => a.name);
     if (missing.length) return `Preencha: ${missing.join(', ')}.`;
+    const naReq = attrs.filter(a => crReq(a) && d.attributes.some(x => x.id === a.id && String(x.value_id) === '-1')).map(a => a.name);
+    if (naReq.length) return `O Mercado Livre não aceita "Não se aplica" em campo obrigatório: ${naReq.join(', ')}.`;
     if (d.shipping?.mode === 'me2' && (state.cr.cat?.attributes || []).some(a => a.pkg && a.required) && !crPkgDims()) return 'Preencha as medidas e o peso do pacote em "Entrega".';
     return '';
   }
@@ -6870,22 +7068,12 @@
     if (!await confirm('Começar de novo', 'Apaga o rascunho atual deste navegador.', 'Apagar rascunho', true)) return;
     if (state.cr.busy) return;
     localStorage.removeItem(CR_DRAFT_KEY);
-    state.cr.gen++;
-    state.cr.cat = null; state.cr.pictures = []; state.cr.templateTerms = [];
-    state.cr.vars = []; state.cr.batchSel = new Map(); state.cr.batchRes = {}; state.cr.netBy = {}; state.cr.pendingSender = null;
-    crClearSender();
-    ['cr-title', 'cr-price', 'cr-price-premium', 'cr-desc', 'cr-key', 'cr-predict-q', 'cr-warranty-time', 'cr-copy-url'].forEach(id => { if ($(id)) $(id).value = ''; });
-    if ($('cr-warranty-type')) $('cr-warranty-type').value = '';
-    if ($('cr-fmt-classic')) $('cr-fmt-classic').checked = true;
-    if ($('cr-fmt-premium')) $('cr-fmt-premium').checked = false;
-    if ($('cr-title-options')) $('cr-title-options').innerHTML = '';
-    crSrcNote(null); crRenderVars(); crFormatUI(); crFees(); crWarrantyUI();
-    if ($('cr-qty')) $('cr-qty').value = 1;
-    document.querySelectorAll('#cr-sender-fields textarea').forEach(t => { t.value = ''; });
-    if ($('cr-sender-on')) $('cr-sender-on').checked = false;
+    state.cr.cat = null;
+    crClearProduct();
+    ['cr-predict-q', 'cr-copy-url'].forEach(id => { if ($(id)) $(id).value = ''; });
+    crRenderVars(); crFormatUI(); crFees();
     $('cr-cat-info').textContent = ''; $('cr-predict-list').innerHTML = '';
-    crResult(null); crRenderPhotos(); crShowForm(false);
-    crAIReset();
+    crShowForm(false);
   }
 
   function crAIBody(kind) {
@@ -6924,7 +7112,8 @@
         // the PC agent answers through the queue: same description, a little later (v6.35)
         if (!/agente/i.test(e.message) || !state.cr.cat) throw e;
         const g = await crAIGather(false).catch(() => state.cr.ai);
-        const r = await crAIFill({ category_id: state.cr.cat.id, title: $('cr-title').value.trim(), fields: [], current: {}, facts: crAIFacts(g), want_description: true, notes: $('cr-ai-notes')?.value || '' });
+        const r = await crAIFill({ category_id: state.cr.cat.id, title: $('cr-title').value.trim(), fields: [], current: {}, known: crKnownMap(true), facts: crAIFacts(g), want_description: true,
+          condition: crCond(), notes: $('cr-ai-notes')?.value || '' }, 'a descrição');
         crAIStatus('');
         if (!r.description) throw new Error(r.ai_error || 'a IA não devolveu uma descrição — tente de novo');
         text = r.description;
@@ -6947,7 +7136,7 @@
       opts.forEach(o => {
         const row = el('div', { class: 'cr-sugg' });
         const use = el('button', { class: 'btn ghost sm' }, 'Usar como principal');
-        use.addEventListener('click', () => { $('cr-title').value = o; crTitleCount(); row.remove(); crOnEdit(); });
+        use.addEventListener('click', () => { $('cr-title').value = o; state.cr.titleRaw = false; crTitleCount(); row.remove(); crOnEdit(); });
         const add = el('button', { class: 'btn dark sm' }, '+ Variação');
         add.addEventListener('click', () => { if (crAddVar(o)) row.remove(); });
         row.append(el('span', { class: 'cr-sugg-text' }, o), el('span', { class: 'muted small cr-var-count' }, String(o.length)), use, add);
@@ -6962,8 +7151,10 @@
   // (ou o site do fabricante achado na busca) → busca na web → a IA, só para o
   // que faltar. Cada campo preenchido mostra de onde veio. Código de barras só
   // entra se aparecer numa fonte (o Worker confere o dígito verificador).
-  state.cr.ai = { research: null, pages: [], key: '', productId: '', busy: false, cands: null, provider: '' };
-  const CR_SRC = { catalogo: ['catálogo ML', 'ok'], voce: ['você', 'ok'], pagina: ['página do produto', 'info'], web: ['web', 'info'], conhecimento: ['IA · confira', 'warn'], regra: ['confira', 'warn'] };
+  const CR_AI0 = () => ({ research: null, pages: [], key: '', productId: '', productTitle: '', productHow: '', busy: false, cands: null, provider: '', skipCatalog: false, ask: null, identified: '', titleWas: '' });
+  state.cr.ai = CR_AI0();
+  const CR_SRC = { catalogo: ['catálogo ML', 'ok'], voce: ['você', 'ok'], titulo: ['do seu título', 'info'], pagina: ['página do produto', 'info'], web: ['web', 'info'],
+    conhecimento: ['IA · confira', 'warn'], regra: ['confira', 'warn'], generico: ['genérico · troque se souber', 'warn'] };
   const CR_STORE_HOSTS = /(^|\.)(ebay|amazon|aliexpress|alibaba|shopee|magazineluiza|magalu|mercadolivre|mercadolibre|mlstatic|americanas|submarino|casasbahia|pontofrio|extra|kabum|shein|temu|olx|walmart|carrefour|netshoes|centauro|fastshop|zoom|buscape)\./i;
   const crHost = u => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
   function crGtinOk(s) {
@@ -6990,7 +7181,36 @@
   }
   const crAttrHas = id => !!crAttrVal(id);
   const crAttrAuto = id => !!document.querySelector(`#cr-attrs-block [data-src-for="${id}"]:not(.hidden)`);
+  const crAttrSrc = id => document.querySelector(`#cr-attrs-block [data-src-for="${id}"]:not(.hidden)`)?.dataset.src || '';
   function crCurrentMap() { const m = {}; (state.cr.cat?.attributes || []).forEach(a => { const v = crAttrVal(a.id); if (v && !crAttrAuto(a.id)) m[a.id] = v; }); return m; }
+  // the ficha as the AI reads it (name → value): yours only, or everything filled
+  function crKnownMap(all) {
+    const m = {};
+    for (const a of state.cr.cat?.attributes || []) { if (a.pkg) continue; const v = crAttrVal(a.id); if (v && (all || !crAttrAuto(a.id)) && crAttrSrc(a.id) !== 'generico') m[a.name] = v; }
+    return m;
+  }
+  function crClearField(id) { const inp = document.querySelector(`#cr-attrs-block [data-attr="${id}"]`); if (inp) inp.value = ''; crClearSrc(id); }
+  // the brand written in the title, when it is one of the category's brands — instant, no AI
+  const CR_NOT_BRAND = /^(kit|pro|max|mini|plus|smart|ultra|super|top|new|novo|nova|digital|camera|led|usb|hd|full|preto|branco|original|premium|generic[oa]|outr[oa]s?|sem marca)$/;
+  function crBrandFromTitle() {
+    const a = (state.cr.cat?.attributes || []).find(x => x.id === 'BRAND');
+    if (!a || !(a.values || []).length || crAttrHas('BRAND')) return '';
+    const ft = crFold($('cr-title')?.value || '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = ft.split(' ').filter(Boolean);
+    const set = new Set([...words, ...words.map((w, i) => (words[i + 1] ? w + words[i + 1] : '')).filter(Boolean)]);
+    let best = null;
+    for (const v of a.values) {
+      const n = crFold(v.name).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (n.length < 2 || CR_NOT_BRAND.test(n)) continue;
+      const nn = n.replace(/ /g, '');
+      const hit = n.includes(' ') ? ` ${ft} `.includes(` ${n} `) || set.has(nn) : set.has(n);
+      if (hit && (!best || nn.length > best.n.length)) best = { v, n: nn };
+    }
+    if (!best) return '';
+    crApplyValue(a, { value_id: best.v.id, value_name: best.v.name, source: 'titulo', confidence: 'alta', note: 'A marca está no título que você escreveu.' }, false);
+    state.cr.ai.titleBrand = best.v.name;
+    return best.v.name;
+  }
 
   // the product page, read here in the browser (the Worker only passes the HTML along)
   async function crReadPage(u) {
@@ -7073,19 +7293,41 @@
   }
 
   // catalog + pages + web, kept while the product and the category don't change
-  async function crAIGather(force) {
+  function crAIKey() {
     const ai = state.cr.ai;
     const title = ($('cr-title')?.value || $('cr-predict-q')?.value || '').trim();
     const typedGtin = ($('cr-ai-gtin')?.value || '').replace(/\D/g, '') || (crGtinOk(crAttrVal('GTIN')) ? crAttrVal('GTIN').replace(/\D/g, '') : '');
     const link = ($('cr-ai-url')?.value || '').trim();
-    const key = [state.cr.cat?.id, title, typedGtin, link, ai.productId].join('|');
+    // the brand and model you typed (never what the AI guessed); the brand of your title is only a hint
+    const myBrand = crAttrAuto('BRAND') ? '' : crAttrVal('BRAND');
+    const brand = myBrand || ai.titleBrand || '';
+    const model = crAttrAuto('MODEL') ? '' : crAttrVal('MODEL');
+    return { title, typedGtin, link, brand, model, key: [state.cr.cat?.id, title, typedGtin, link, ai.productId, myBrand, model].join('|') };
+  }
+  async function crAIGather(force, { web = true } = {}) {
+    const ai = state.cr.ai;
+    const { title, typedGtin, link, brand, model, key } = crAIKey();
     if (!force && ai.research && ai.key === key) return ai;
     if (title.length < 3 && !typedGtin && !ai.productId) throw new Error('Escreva o título (ou o nome do produto) primeiro');
     crAIStatus('Procurando o produto no catálogo do Mercado Livre…');
+    const prev = ai.research;
     const res = await api('/api/create/research', { method: 'POST', body: { title, gtin: typedGtin, category_id: state.cr.cat?.id || '', product_id: ai.productId || '',
-      brand: crAttrAuto('BRAND') ? '' : crAttrVal('BRAND'), model: crAttrAuto('MODEL') ? '' : crAttrVal('MODEL') } });
-    // "não é este": the catalog match is ignored until you pick one or start another product
+      confirmed_title: ai.productTitle || '', product_how: ai.productHow || '', brand, model, web } });
+    // you changed the title and it is no longer the product you had confirmed
+    if (res.catalog?.mismatch) {
+      crDropCatalogData(ai.productId);
+      Object.assign(ai, { productId: '', productTitle: '', productHow: '', skipCatalog: false });
+      toast(`O título mudou e não parece mais ser "${res.catalog.mismatch.name}" — confirme o produto de novo.`, 'warn', 8000);
+    }
+    // only the confirmed product was read this time: the last web search still holds
+    if (!web && prev?.web && !res.web) {
+      res.web = prev.web;
+      for (const g of prev.gtins || []) if (g.source === 'web' && !(res.gtins || []).some(x => x.gtin === g.gtin)) (res.gtins = res.gtins || []).push(g);
+    }
+    // "não é este": no catalog for this product until you choose one
     if (ai.skipCatalog && !ai.productId && res.catalog) res.catalog.chosen = null;
+    // found by the barcode you typed: that counts as confirmed
+    if (res.catalog?.chosen && !ai.productId) Object.assign(ai, { productId: res.catalog.chosen.product_id, productTitle: title, productHow: res.catalog.chosen.how === 'gtin' ? 'gtin' : 'escolhido' });
     const pages = [];
     const urls = [...new Set([link, res.web?.manufacturer?.url].filter(u => /^https?:\/\//i.test(u || '')))].slice(0, 2);
     for (const u of urls) {
@@ -7093,7 +7335,7 @@
       try { pages.push(await crReadPage(u)); }
       catch (e) { if (u === link) toast(`Não consegui ler a página: ${e.message}`, 'warn', 7000); }
     }
-    Object.assign(ai, { research: res, pages, key, cands: null });
+    Object.assign(ai, { research: res, pages, key: crAIKey().key, cands: null });
     if (res.gtin_error) toast(res.gtin_error, 'warn', 8000);
     crAIRenderCands();
     return ai;
@@ -7106,27 +7348,79 @@
       pages: (ai.pages || []).map(p => ({ url: p.url, domain: p.domain, name: p.name || p.title, brand: p.brand, model: p.model, mpn: p.mpn, gtins: p.gtins,
         specs: (p.specs || []).slice(0, 60), description: String(p.description || '').slice(0, 1500), text: String(p.text || '').slice(0, 3000) })) };
   }
-  // "É este produto?" — the catalog match, or the options when it isn't clear
+  // v6.41: "É este o produto que você vai anunciar?" — the fill waits for your answer.
+  // Resolves with the product id, '' (none of these) or null (cancelled).
+  function crAskProduct() {
+    const ai = state.cr.ai, box = $('cr-ai-cands');
+    const list = (ai.research?.catalog?.candidates || []).slice(0, 4);
+    if (!box || !list.length) return Promise.resolve('');
+    return new Promise(resolve => {
+      const done = v => { if (ai.ask !== done) return; ai.ask = null; box.innerHTML = ''; resolve(v); };
+      ai.ask = done;
+      box.innerHTML = '';
+      const card = el('div', { class: 'cr-ai-ask' },
+        el('strong', {}, 'É este o produto que você vai anunciar?'),
+        el('div', { class: 'muted small' }, 'Achei no catálogo do Mercado Livre. Se for, a ficha e as fotos oficiais do catálogo entram no anúncio. Se não for nenhum, a IA preenche sem o catálogo.'));
+      list.forEach(c => {
+        const row = el('div', { class: 'cr-ai-cand' });
+        if (/^https:\/\//.test(c.picture)) row.appendChild(el('img', { src: c.picture, alt: '', loading: 'lazy' }));
+        row.append(el('span', { class: 'cr-ai-cand-name' }, c.name, c.facts ? el('span', { class: 'muted small' }, ` · ${c.facts}`) : ''),
+          el('button', { class: 'btn green sm', type: 'button', onclick: () => done(c.product_id) }, 'É este'));
+        card.appendChild(row);
+      });
+      card.appendChild(el('div', { class: 'toolbar', style: 'margin-top:8px' },
+        el('button', { class: 'btn ghost sm', type: 'button', 'data-cr-none': '1', onclick: () => done('') }, 'Nenhum destes — preencher sem o catálogo')));
+      box.appendChild(card);
+      try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* sem rolagem */ }
+    });
+  }
+  // the catalog product in use (with "não é este"), or the options when nothing was confirmed
   function crAIRenderCands() {
     const box = $('cr-ai-cands'); if (!box) return;
+    const ai = state.cr.ai;
+    if (ai.ask) return; // the question is on screen
     box.innerHTML = '';
-    const r = state.cr.ai.research; if (!r) return;
+    const r = ai.research; if (!r) return;
     const ch = r.catalog?.chosen;
     if (ch) {
-      box.appendChild(el('div', { class: 'cr-ai-match' }, el('span', { class: 'cr-src ok' }, 'catálogo ML'),
+      box.appendChild(el('div', { class: 'cr-ai-match' }, el('span', { class: 'cr-src ok' }, ch.how === 'gtin' ? 'catálogo ML · pelo código de barras' : 'catálogo ML · você confirmou'),
         el('span', {}, ` ${ch.name}${ch.min_price ? ` · menor preço no catálogo ${crBrl(ch.min_price)} (${ch.offers} vendedor(es))` : ''} `),
-        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { Object.assign(state.cr.ai, { productId: '', research: null, skipCatalog: true }); box.innerHTML = ''; toast('Ok — sem usar o catálogo. Clique em Preencher de novo.', 'ok'); } }, 'não é este')));
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: crNotThisProduct }, 'não é este')));
       return;
     }
     const list = (r.catalog?.candidates || []).slice(0, 4);
-    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, 'Não achei este produto no catálogo do Mercado Livre — a ficha vem da página e da web.')); return; }
+    if (ai.skipCatalog) {
+      box.appendChild(el('div', { class: 'muted small' }, 'Sem o catálogo do Mercado Livre: você disse que não é nenhum dos produtos que achei. ',
+        list.length ? el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { Object.assign(ai, { skipCatalog: false, research: null, key: '' }); box.innerHTML = ''; toast('Ok — clique em "Preencher tudo com IA" para escolher de novo.', 'ok'); } }, 'ver de novo') : ''));
+      return;
+    }
+    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, 'Não achei este produto no catálogo do Mercado Livre — a ficha vem do seu título, da página do produto e da web.')); return; }
     box.appendChild(el('div', { class: 'muted small' }, 'Achei estes produtos no catálogo do Mercado Livre. Se um deles for o seu, escolha para puxar a ficha oficial:'));
     list.forEach(c => {
       const row = el('div', { class: 'cr-ai-cand' });
       if (/^https:\/\//.test(c.picture)) row.appendChild(el('img', { src: c.picture, alt: '', loading: 'lazy' }));
-      row.append(el('span', {}, c.name), el('button', { class: 'btn dark sm', type: 'button', onclick: () => { Object.assign(state.cr.ai, { productId: c.product_id, skipCatalog: false }); crAIFillAll(); } }, 'É este'));
+      row.append(el('span', { class: 'cr-ai-cand-name' }, c.name, c.facts ? el('span', { class: 'muted small' }, ` · ${c.facts}`) : ''),
+        el('button', { class: 'btn dark sm', type: 'button', onclick: () => { Object.assign(ai, { productId: c.product_id, productTitle: ($('cr-title')?.value || '').trim(), productHow: 'escolhido', skipCatalog: false }); crAIFillAll(); } }, 'É este'));
       box.appendChild(row);
     });
+  }
+  // the catalog product was not yours: its data and photos leave the form
+  function crDropCatalogData(pid) {
+    const before = state.cr.pictures.length;
+    state.cr.pictures = state.cr.pictures.filter(p => !(p.kind === 'catalog' && (!pid || p.pid === pid)));
+    if (state.cr.pictures.length !== before) crRenderPhotos();
+    document.querySelectorAll('#cr-attrs-block .cr-src[data-src="catalogo"]:not(.hidden)').forEach(b => crClearField(b.getAttribute('data-src-for')));
+    crBrandFromTitle(); // the brand you wrote in the title still holds
+    const ph = $('cr-price-hint'); if (ph) ph.innerHTML = '';
+  }
+  function crNotThisProduct() {
+    const ai = state.cr.ai;
+    crDropCatalogData(ai.productId);
+    Object.assign(ai, { productId: '', productTitle: '', productHow: '', research: null, key: '', skipCatalog: true });
+    crAIRenderCands();
+    const box = $('cr-ai-cands'); if (box) box.innerHTML = '';
+    toast('Ok — sem o catálogo. O que veio dele (ficha e fotos) saiu do formulário. Clique em "Preencher tudo com IA" de novo.', 'ok', 8000);
+    crOnEdit(); crAutosave();
   }
 
   // put one value in its field; returns true when something was filled
@@ -7163,11 +7457,12 @@
     if (!b) return;
     const [label, cls] = CR_SRC[v.source] || CR_SRC.conhecimento;
     const low = v.confidence === 'baixa' && cls === 'ok' ? 'warn' : (v.confidence === 'baixa' ? 'warn' : cls);
-    b.textContent = v.na ? `${label} · não se aplica` : label + (v.confidence === 'baixa' && !/confira/.test(label) ? ' · confira' : '');
+    b.textContent = v.na ? `${label} · não se aplica` : label + (v.confidence === 'baixa' && !/confira|troque/.test(label) ? ' · confira' : '');
     b.className = `cr-src ${low}`;
+    b.dataset.src = CR_SRC[v.source] ? v.source : 'conhecimento';
     b.title = [v.note, v.url ? `Fonte: ${v.url}` : '', v.confidence ? `Certeza: ${v.confidence}` : ''].filter(Boolean).join('\n');
   }
-  function crClearSrc(id) { const b = document.querySelector(`#cr-attrs-block [data-src-for="${id}"]`); if (b) { b.className = 'cr-src hidden'; b.textContent = ''; b.title = ''; } }
+  function crClearSrc(id) { const b = document.querySelector(`#cr-attrs-block [data-src-for="${id}"]`); if (b) { b.className = 'cr-src hidden'; b.textContent = ''; b.title = ''; delete b.dataset.src; } }
   // the answer of /api/create/ai_fill on the form
   function crApplyAI(r, { force = false, only = null } = {}) {
     const attrs = state.cr.cat?.attributes || [];
@@ -7176,35 +7471,49 @@
     for (const [id, v] of Object.entries(r.values || {})) {
       if (only && id !== only) continue;
       if (id === 'EMPTY_GTIN_REASON' && gtinFilled()) continue;
+      // a generic value only goes into an EMPTY field (never over the brand of your title, the catalog's or the AI's)
+      if (v.source === 'generico' && crAttrHas(id) && crAttrSrc(id) !== 'generico') continue;
       const a = attrs.find(x => x.id === id);
       if (a && crApplyValue(a, v, force || crAttrAuto(id))) n++;
     }
     // a barcode arrived: the automatic "no barcode" reason goes away
     if (gtinFilled() && crAttrAuto('EMPTY_GTIN_REASON')) { const s = document.querySelector('#cr-attrs-block [data-attr="EMPTY_GTIN_REASON"]'); if (s) s.value = ''; crClearSrc('EMPTY_GTIN_REASON'); }
+    // the title: empty, or still the words you typed to find the category → the AI's title
     if (r.title && !only) {
       const t = $('cr-title');
-      if (t && !t.value.trim()) { t.value = r.title.slice(0, t.maxLength > 0 ? t.maxLength : 60); crTitleCount(); n++; }
+      if (t && (!t.value.trim() || state.cr.titleRaw)) {
+        const was = t.value.trim(), ai = state.cr.ai, keepKey = ai.key === crAIKey().key;
+        t.value = r.title.slice(0, t.maxLength > 0 ? t.maxLength : 60); crTitleCount(); n++;
+        state.cr.titleRaw = false;
+        if (was && crFold(was) !== crFold(t.value)) ai.titleWas = was;
+        // the same product with a better name: the research (and the confirmed product) still hold
+        if (keepKey) ai.key = crAIKey().key;
+        if (ai.productId && crFold(ai.productTitle) === crFold(was)) ai.productTitle = t.value;
+      }
     }
     if (r.description && !only) { const d = $('cr-desc'); if (d && !d.value.trim()) { d.value = r.description; n++; } }
+    if (r.identified) state.cr.ai.identified = r.identified;
     state.cr.ai.lastRejected = r.rejected || [];
     return n;
   }
-  async function crAIPoll(jobId) {
-    for (let i = 0; i < 130; i++) {
-      await new Promise(res => setTimeout(res, i < 5 ? 3000 : 5000));
+  async function crAIPoll(jobId, what = 'o resto') {
+    const t0 = Date.now();
+    for (let i = 0; i < 160; i++) {
+      crAIStatus(`A IA do seu computador está escrevendo ${what}… ${Math.round((Date.now() - t0) / 1000)}s`);
+      await new Promise(res => setTimeout(res, i < 15 ? 2000 : 4000));
       const r = await api(`/api/create/ai_fill?job=${encodeURIComponent(jobId)}`);
       if (!r.pending) return r;
     }
     return { done: true, ai_error: 'A IA do seu PC demorou demais.' };
   }
-  async function crAIFill(body) {
+  async function crAIFill(body, what) {
     let r = await api('/api/create/ai_fill', { method: 'POST', body });
     state.cr.ai.provider = r.provider || state.cr.ai.provider;
+    if (r.fallback) toast('O computador da IA está desligado — a IA reserva (plano B) respondeu.', 'warn', 6000);
     if (r.pending) {
       const pre = r;
       crApplyAI(pre, { force: false, only: body.fields?.length === 1 ? body.fields[0] : null });
-      crAIStatus('A IA do seu PC está preenchendo o resto… (pode levar alguns minutos — deixe o agente aberto)');
-      const late = await crAIPoll(r.job_id);
+      const late = await crAIPoll(r.job_id, what);
       r = { ...late, values: { ...(late.values || {}) } };
       for (const [k, v] of Object.entries(pre.values || {})) if (!r.values[k] || v.source !== 'regra') r.values[k] = v;
       if (r.values.GTIN && r.values.EMPTY_GTIN_REASON?.source === 'regra') delete r.values.EMPTY_GTIN_REASON;
@@ -7216,59 +7525,98 @@
     const ai = state.cr.ai, cat = state.cr.cat;
     if (!cat) { toast('Escolha a categoria primeiro', 'warn'); return; }
     if (ai.busy) return;
-    const btn = $('btn-cr-ai-all');
+    const btn = $('btn-cr-ai-all'), gen = state.cr.gen;
+    const stale = () => gen !== state.cr.gen || state.cr.ai !== ai; // another product started meanwhile
     ai.busy = true; if (btn) { btn.disabled = true; btn.textContent = '✨ Preenchendo…'; }
     $('cr-ai-summary').innerHTML = '';
     try {
-      const g = await crAIGather(false);
-      const fields = (cat.attributes || []).filter(a => !crAttrHas(a.id) || crAttrAuto(a.id)).map(a => a.id);
-      const title = $('cr-title').value.trim(), desc = $('cr-desc').value.trim();
+      crBrandFromTitle();
+      let g = await crAIGather(false);
+      if (stale()) return;
+      // a catalog product only enters when you say it is yours
+      if (!g.research?.catalog?.chosen && !ai.skipCatalog && (g.research?.catalog?.candidates || []).length) {
+        crAIStatus('Confirme abaixo qual é o produto para continuar…');
+        const pick = await crAskProduct();
+        if (pick === null || stale()) return;
+        if (pick) {
+          Object.assign(ai, { productId: pick, productTitle: ($('cr-title')?.value || '').trim(), productHow: 'escolhido', skipCatalog: false });
+          g = await crAIGather(true, { web: false });
+          if (stale()) return;
+        } else { ai.skipCatalog = true; crAIRenderCands(); }
+      }
+      // 1) the ficha (what Mercado Livre requires + the main characteristics) and the title
+      const title = $('cr-title').value.trim();
+      const fields = (cat.attributes || []).filter(a => !a.pkg && (!crAttrHas(a.id) || crAttrAuto(a.id))).map(a => a.id);
       crAIStatus('Preenchendo a ficha técnica…');
-      const r = await crAIFill({ category_id: cat.id, title: title || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(), facts: crAIFacts(g),
-        want_title: !title, want_description: !desc, notes: $('cr-ai-notes')?.value || '' });
+      const r = await crAIFill({ category_id: cat.id, title: title || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(), known: crKnownMap(false),
+        facts: crAIFacts(g), want_title: !title || state.cr.titleRaw, want_description: false, scope: 'essential', condition: crCond(), notes: $('cr-ai-notes')?.value || '' }, 'a ficha técnica');
+      if (stale()) return;
       crApplyAI(r);
       // what was filled in "Mais características" must be visible to be checked
       const more = $('cr-attrs-more')?.closest('details');
       if (more && more.querySelector('.cr-src:not(.hidden)')) more.open = true;
       if (r.ai_error) toast(`IA: ${r.ai_error}`, 'warn', 9000);
-      let photos = 0, cands = [];
-      if (!state.cr.pictures.length) {
-        crAIStatus('Procurando fotos do produto…');
-        cands = await crPhotoCandidates();
+      crOnEdit();
+      // 2) photos (the confirmed catalog product's and the maker's) while 3) the description is written
+      const photosP = (async () => {
+        if (state.cr.pictures.length) return { photos: 0, cands: [] };
+        const cands = await crPhotoCandidates();
         const max = Math.min(10, cat.settings?.max_pictures_per_item || 10);
         const pick = cands.filter(c => c.safe && !c.small).slice(0, Math.min(6, max));
-        if (pick.length) photos = await crImportPhotos(pick);
-        if (cands.length > pick.length) crPhotoFinderRender(cands);
+        const photos = pick.length && !stale() ? await crImportPhotos(pick) : 0;
+        if (cands.length > pick.length && !stale()) crPhotoFinderRender(cands);
+        return { photos, cands };
+      })().catch(e => ({ photos: 0, cands: [], err: e.message }));
+      let d = null;
+      if (!$('cr-desc').value.trim() && !(r.ai_error && !Object.keys(r.values || {}).length)) {
+        d = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim(), fields: [], current: {}, known: crKnownMap(true), facts: crAIFacts(g),
+          want_description: true, condition: crCond(), notes: $('cr-ai-notes')?.value || '' }, 'a descrição').catch(e => ({ ai_error: e.message }));
+        if (stale()) return;
+        if (d.description && !$('cr-desc').value.trim()) $('cr-desc').value = d.description;
+        if (d.identified && !ai.identified) ai.identified = d.identified;
       }
+      crAIStatus('Terminando as fotos…');
+      const ph = await photosP;
+      if (stale()) return;
       crPriceHint();
-      crAISummary(r, photos, cands);
+      crAISummary(r, ph.photos, ph.cands, d);
       crAIStatus('');
-    } catch (e) { crAIStatus(e.message, 'err'); toast(e.message, 'err', 8000); }
+    } catch (e) { if (!stale()) { crAIStatus(e.message, 'err'); toast(e.message, 'err', 8000); } }
     finally {
       ai.busy = false; if (btn) { btn.disabled = false; btn.textContent = '✨ Preencher tudo com IA'; }
-      crOnEdit(); crAutosave();
+      if (!stale()) { crOnEdit(); crAutosave(); }
     }
   }
-  function crAISummary(r, photos, cands) {
+  function crAISummary(r, photos, cands, d) {
     const box = $('cr-ai-summary'); if (!box) return;
     box.innerHTML = '';
+    const ai = state.cr.ai;
     const by = {};
-    for (const v of Object.values(r.values || {})) by[v.source] = (by[v.source] || 0) + 1;
+    for (const a of state.cr.cat?.attributes || []) { const s = crAttrAuto(a.id) && crAttrSrc(a.id); if (s && !(a.id === 'EMPTY_GTIN_REASON' && s === 'regra')) by[s] = (by[s] || 0) + 1; }
     const parts = [];
     if (by.catalogo) parts.push(`${by.catalogo} do catálogo do ML`);
+    if (by.titulo) parts.push(`${by.titulo} do seu título`);
     if (by.pagina) parts.push(`${by.pagina} da página do produto`);
     if (by.web) parts.push(`${by.web} da web`);
     if (by.conhecimento) parts.push(`${by.conhecimento} pela IA (amarelos: confira)`);
     if (by.voce) parts.push(`${by.voce} do que você digitou`);
-    const missing = (state.cr.cat?.attributes || []).filter(a => a.required && !crAttrHas(a.id)).map(a => a.name);
     const lines = [];
+    if (ai.identified) lines.push(`✓ A IA entendeu que o produto é: ${ai.identified}. Se não for, corrija o título e clique em Preencher de novo.`);
     lines.push(`✓ Campos preenchidos: ${parts.length ? parts.join(', ') : 'nenhum'}.`);
-    if (photos) lines.push(`✓ ${photos} foto(s) adicionada(s) do catálogo/fabricante.`);
-    else if (cands.length) lines.push('Fotos: escolha abaixo, em "Fotos" (as de lojas e de outros sites não entram sozinhas).');
+    if (by.generico) lines.push(`${by.generico} campo(s) obrigatório(s) sem dado em nenhuma fonte ficaram com um valor genérico (amarelo) — o Mercado Livre exige; troque se souber o certo.`);
+    if (ai.titleWas) lines.push(`✓ Título: trocado pela sugestão da IA (você tinha escrito "${ai.titleWas}").`);
+    if (photos) lines.push(`✓ ${photos} foto(s) adicionada(s) do ${ai.research?.catalog?.chosen ? 'catálogo e do fabricante' : 'site do fabricante'}.`);
+    else if ((cands || []).length) lines.push('Fotos: escolha abaixo, em "Fotos" (as de lojas e de outros sites não entram sozinhas).');
+    else if (!state.cr.pictures.length) lines.push(ai.research?.search_enabled ? 'Fotos: não achei fotos do fabricante — adicione as suas.' : 'Fotos: sem a busca na web não dá para procurar fotos — adicione as suas.');
+    if (d?.description) lines.push('✓ Descrição escrita — revise antes de publicar.');
+    else if (d?.ai_error) lines.push(`A descrição não foi escrita: ${d.ai_error}`);
     if ((r.rejected || []).length) lines.push(`Descartei: ${r.rejected.map(x => `${x.name} (${x.reason})`).join('; ')}.`);
     if (r.ai_error) lines.push(`A IA não preencheu: ${r.ai_error}`);
-    else if (!parts.length && (state.cr.ai.research?.catalog?.candidates || []).length && !state.cr.ai.research?.catalog?.chosen) lines.push('Escolha acima qual é o produto ("É este") para puxar a ficha oficial do catálogo.');
+    const missing = (state.cr.cat?.attributes || []).filter(a => crReq(a) && !a.pkg && !crAttrHas(a.id)).map(a => a.name);
     if (missing.length) lines.push(`Falta preencher à mão (obrigatório): ${missing.join(', ')}.`);
+    const blank = (state.cr.cat?.attributes || []).filter(a => !a.pkg && !crReq(a) && !crAttrHas(a.id) && a.id !== 'EMPTY_GTIN_REASON').length;
+    if (blank) lines.push(`${blank} característica(s) opcional(is) ficaram em branco — o Mercado Livre não exige. Para a IA tentar essas também, use "✨ Preencher a ficha com IA" no passo 4.`);
+    if (ai.research && !ai.research.search_enabled) lines.push('Dica: com a busca na web ligada (grátis, em Configurações), a IA confere as especificações na internet antes de preencher.');
     lines.forEach(l => box.appendChild(el('div', { class: /^✓/.test(l) ? '' : 'muted' }, l)));
   }
   async function crAIFillAttrs() {
@@ -7282,12 +7630,12 @@
     if (st) { st.className = 'small cr-attrs-status muted'; st.textContent = 'Procurando o produto e preenchendo a ficha…'; }
     try {
       const g = await crAIGather(false);
-      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(),
-        facts: crAIFacts(g), want_title: false, want_description: false, notes: $('cr-ai-notes')?.value || '' });
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields, current: crCurrentMap(), known: crKnownMap(false),
+        facts: crAIFacts(g), want_title: false, want_description: false, scope: 'all', condition: crCond(), notes: $('cr-ai-notes')?.value || '' }, 'a ficha técnica');
       const n = crApplyAI(r);
       const more = $('cr-attrs-more')?.closest('details');
       if (more && more.querySelector('.cr-src:not(.hidden)')) more.open = true;
-      const missing = (cat.attributes || []).filter(a => a.required && !a.pkg && !crAttrHas(a.id)).map(a => a.name);
+      const missing = (cat.attributes || []).filter(a => crReq(a) && !a.pkg && !crAttrHas(a.id)).map(a => a.name);
       const parts = [n ? `✓ ${n} campo(s) preenchido(s) — os amarelos vieram da IA: confira.` : 'Nenhum campo novo preenchido.'];
       if (r.ai_error) parts.push(`A IA não respondeu: ${r.ai_error}`);
       if (missing.length) parts.push(`Falta à mão: ${missing.join(', ')}.`);
@@ -7302,7 +7650,8 @@
     const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
     try {
       const g = await crAIGather(false);
-      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [id], current: {}, facts: crAIFacts(g) });
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [id], current: {}, known: crKnownMap(true),
+        facts: crAIFacts(g), condition: crCond() }, 'este campo');
       const n = crApplyAI(r, { force: true, only: id });
       const rej = (r.rejected || []).find(x => x.id === id);
       if (!n) toast(rej ? `Não preenchi: ${rej.reason}` : r.ai_error ? `IA: ${r.ai_error}` : 'Nenhuma fonte trouxe esse dado — preencha à mão', 'warn', 7000);
@@ -7316,11 +7665,12 @@
     const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
     try {
       const g = await crAIGather(false);
-      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [], current: crCurrentMap(), facts: crAIFacts(g), want_title: true });
+      const r = await crAIFill({ category_id: cat.id, title: $('cr-title').value.trim() || ($('cr-predict-q')?.value || ''), fields: [], current: crCurrentMap(), known: crKnownMap(true),
+        facts: crAIFacts(g), want_title: true, condition: crCond() }, 'o título');
       if (!r.title) { toast(r.ai_error ? `IA: ${r.ai_error}` : 'A IA não trouxe um título — tente de novo', 'warn', 7000); return; }
       const t = $('cr-title');
-      if (t.value.trim() && t.value.trim() !== r.title && !await confirm('Trocar o título', `Sugestão da IA: "${r.title}"`, 'Usar este')) return;
-      t.value = r.title; crTitleCount(); crOnEdit(); crAutosave();
+      if (t.value.trim() && t.value.trim() !== r.title && !state.cr.titleRaw && !await confirm('Trocar o título', `Sugestão da IA: "${r.title}"`, 'Usar este')) return;
+      t.value = r.title; state.cr.titleRaw = false; crTitleCount(); crOnEdit(); crAutosave();
       crAIStatus('');
     } catch (e) { toast(e.message, 'err', 7000); crAIStatus(''); }
     finally { btn.disabled = false; btn.textContent = label; }
@@ -7339,22 +7689,27 @@
   async function crPhotoCandidates() {
     const ai = await crAIGather(false);
     const r = ai.research || {}, ch = r.catalog?.chosen;
-    const brand = crFold(crAttrVal('BRAND') || ch?.attributes?.find(a => a.id === 'BRAND')?.value_name || ai.pages.find(p => p.brand)?.brand || '').replace(/[^a-z0-9]/g, '');
-    const model = crAttrVal('MODEL') || ch?.attributes?.find(a => a.id === 'MODEL')?.value_name || ai.pages.find(p => p.model)?.model || '';
+    // a generic value ("Genérica") is no brand
+    const myBrand = crAttrSrc('BRAND') === 'generico' ? '' : crAttrVal('BRAND'), myModel = crAttrSrc('MODEL') === 'generico' ? '' : crAttrVal('MODEL');
+    const brandName = myBrand || ch?.attributes?.find(a => a.id === 'BRAND')?.value_name || ai.pages.find(p => p.brand)?.brand || '';
+    const brand = crFold(brandName).replace(/[^a-z0-9]/g, '');
+    const model = myModel || ch?.attributes?.find(a => a.id === 'MODEL')?.value_name || ai.pages.find(p => p.model)?.model || '';
     const cands = [];
     const kindOf = host => brand.length >= 3 && host.replace(/[^a-z0-9]/g, '').includes(brand) ? 'maker' : CR_STORE_HOSTS.test(host) ? 'store' : 'other';
     const add = (url, x) => {
       if (!/^https?:\/\//i.test(url || '') || cands.some(c => c.url === url) || cands.length >= 40) return;
       const small = x.w && x.h ? Math.max(x.w, x.h) < 500 : false;
-      cands.push({ url, thumb: x.thumb || url, page: x.page || '', host: x.host || crHost(x.page || url), kind: x.kind, safe: x.kind === 'catalog' || x.kind === 'maker', small, w: x.w || null, h: x.h || null });
+      cands.push({ url, thumb: x.thumb || url, page: x.page || '', host: x.host || crHost(x.page || url), kind: x.kind, pid: x.pid || '', safe: x.kind === 'catalog' || x.kind === 'maker', small, w: x.w || null, h: x.h || null });
     };
-    (ch?.pictures || []).forEach(u => add(u, { kind: 'catalog', host: 'catálogo do Mercado Livre' }));
+    (ch?.pictures || []).forEach(u => add(u, { kind: 'catalog', host: 'catálogo do Mercado Livre', pid: ch.product_id }));
     for (const p of ai.pages || []) (p.images || []).forEach(u => add(u, { kind: kindOf(p.domain), page: p.url, host: p.domain }));
     if (r.search_enabled !== false) {
-      const q = [crAttrVal('BRAND') || ch?.attributes?.find(a => a.id === 'BRAND')?.value_name || '', model].filter(Boolean).join(' ') || ch?.name || $('cr-title').value.trim();
+      // the model with its brand — else the product name (a brand alone brings any product of it)
+      const q = model ? [brandName && !crFold(model).includes(crFold(brandName)) ? brandName : '', model].filter(Boolean).join(' ') : (ch?.name || $('cr-title').value.trim());
       try {
         const s = await api('/api/create/image_search', { method: 'POST', body: { q } });
         if (s.error) toast(`Busca de fotos: ${s.error}`, 'warn', 6000);
+        ai.noImages = !!s.no_images;
         for (const x of s.images || []) add(x.url, { kind: kindOf(x.domain || crHost(x.page)), thumb: x.thumb, page: x.page, host: x.domain, w: x.w, h: x.h });
       } catch (e) { /* the search is optional */ }
     }
@@ -7369,7 +7724,8 @@
     box.innerHTML = '';
     box.classList.remove('hidden');
     const list = (cands || []).filter(c => !state.cr.pictures.some(p => p.src === c.url));
-    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, state.cr.ai.research?.search_enabled === false ? 'Não achei fotos no catálogo nem na página. Para procurar no Google Imagens, configure a busca na web em Configurações.' : 'Não achei fotos deste produto.')); return; }
+    if (!list.length) { box.appendChild(el('div', { class: 'muted small' }, state.cr.ai.research?.search_enabled === false ? 'Não achei fotos no catálogo nem na página. Para procurar fotos na internet, ligue a busca na web em Configurações (Tavily ou Serper).'
+      : state.cr.ai.noImages ? 'Não achei fotos no catálogo nem na página — a busca do Ollama não procura fotos (o Tavily e o Serper procuram).' : 'Não achei fotos deste produto.')); return; }
     box.appendChild(el('div', { class: 'muted small cr-pf-head' }, 'Verde = pode usar. Vermelho = foto de outro vendedor (risco de denúncia). As fotos vão para o Mercado Livre convertidas em JPG.'));
     const grid = el('div', { class: 'cr-pf-grid' });
     list.forEach(c => {
@@ -7409,7 +7765,7 @@
     let n = 0;
     for (const c of list) {
       if (state.cr.pictures.length >= max) { toast(`Máximo de ${max} fotos`, 'warn'); break; }
-      const slot = { id: '', url: '', uploading: true, src: c.url };
+      const slot = { id: '', url: '', uploading: true, src: c.url, kind: c.kind || '', pid: c.pid || '' };
       state.cr.pictures.push(slot); crRenderPhotos();
       try {
         const r = await fetch(state.worker.replace(/\/$/, '') + `/api/create/image_proxy?url=${encodeURIComponent(c.url)}`, { headers: { 'X-Secret': state.secret } });
@@ -7434,9 +7790,13 @@
   async function loadSearchCfg() {
     try {
       const c = await api('/api/search/config');
-      if ($('search-provider')) $('search-provider').value = c.provider || 'serper';
+      if ($('search-provider')) $('search-provider').value = c.has_key ? (c.provider || 'serper') : 'tavily';
+      if ($('search-key')) $('search-key').placeholder = c.has_key ? 'chave salva — deixe em branco para manter' : 'cole aqui a chave (API key) do serviço';
+      $('btn-search-del')?.classList.toggle('hidden', !c.has_key);
       const s = $('search-status');
-      if (s) s.textContent = c.has_key ? `Chave salva (${c.key_hint}) — ${c.enabled ? 'busca ligada' : 'busca desligada'}.` : 'Sem chave: o assistente usa só o catálogo do ML e a página que você colar.';
+      if (s) s.textContent = c.has_key ? `Chave salva (${c.key_hint}) — ${c.enabled ? 'busca ligada' : 'busca desligada'}${c.enabled && c.images === false ? ' (este serviço não procura fotos)' : ''}.`
+        : 'Sem chave: a IA do Criar Anúncio usa só o que já sabe, o catálogo do ML e a página que você colar.';
+      crSearchNote(c);
     } catch (e) { /* tela abre mesmo assim */ }
   }
   function wireSearchHandlers() {
@@ -7470,12 +7830,16 @@
     }
   }
 
+  // nothing of the AI's work on one product may carry over to another
   function crAIReset() {
-    state.cr.ai = { research: null, pages: [], key: '', productId: '', busy: false, cands: null, provider: '' };
+    const ask = state.cr.ai?.ask;
+    state.cr.ai = CR_AI0();
+    if (ask) ask(null); // a "É este?" waiting for an answer is cancelled
     ['cr-ai-cands', 'cr-ai-summary', 'cr-price-hint'].forEach(id => { const b = $(id); if (b) b.innerHTML = ''; });
     crAIStatus('');
     const pf = $('cr-photo-finder'); if (pf) { pf.innerHTML = ''; pf.classList.add('hidden'); }
-    ['cr-ai-url', 'cr-ai-gtin'].forEach(id => { if ($(id)) $(id).value = ''; });
+    ['cr-ai-url', 'cr-ai-gtin', 'cr-ai-notes'].forEach(id => { if ($(id)) $(id).value = ''; });
+    const btn = $('btn-cr-ai-all'); if (btn) { btn.disabled = false; btn.textContent = '✨ Preencher tudo com IA'; }
   }
 
   // ════════════ OTIMIZADOR (v6.35) — fase 1: só sugere ════════════
@@ -8151,7 +8515,46 @@
 
   function anStatus(t) { const s = $('an-status'); if (s) s.textContent = t || ''; }
 
-  const AN_MAX_BACK = 365; // a análise cobre até 12 meses para trás
+  const AN_MAX_BACK = 365; // o Mercado Livre entrega até 12 meses para trás
+  // v6.41: older months come from the order archive the server keeps from now on
+  const MONTH_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const monthPt = m => { const [y, mo] = String(m || '').split('-'); return mo ? `${MONTH_PT[Number(mo) - 1]}/${y}` : ''; };
+  function anMinDay() {
+    const live = addDays(brDayOf(Date.now()), -AN_MAX_BACK), a = state.an.arch;
+    return a?.on && a.oldest && a.oldest < live ? a.oldest : live;
+  }
+  async function anArchLoad() {
+    try { state.an.arch = await api('/api/analytics/archive'); } catch { state.an.arch = null; }
+    anArchRender();
+    for (const id of ['an-from', 'an-to']) { const i = $(id); if (i) i.min = anMinDay(); }
+  }
+  function anArchRender() {
+    const box = $('an-arch'); if (!box) return;
+    const a = state.an.arch;
+    box.innerHTML = '';
+    if (!a) return;
+    if (!a.on) {
+      box.append('🗄 Arquivo de pedidos desligado — a análise vai só até 12 meses atrás (o limite do Mercado Livre). ',
+        el('button', { class: 'btn ghost sm', type: 'button', onclick: () => anArchSet(true) }, 'Ligar'));
+      return;
+    }
+    const n = a.months.length;
+    box.append(n
+      ? `🗄 Arquivo de pedidos: ${n} ${n > 1 ? 'meses guardados' : 'mês guardado'} (${monthPt(a.months[0])}${n > 1 ? ` a ${monthPt(a.months[n - 1])}` : ''}, ${intf(a.orders)} pedidos). O Mercado Livre só entrega 12 meses; o que sai desse prazo continua aqui para a análise. `
+      : `🗄 O Mercado Livre só entrega os pedidos dos últimos 12 meses. A partir de agora o sistema guarda cada mês fechado (45 dias depois de acabar)${a.working || a.next ? ` — começando por ${monthPt(a.working || a.next)}` : ''}; com o tempo, a análise passa de 12 meses. Os meses que já saíram do Mercado Livre não têm como voltar. `,
+      el('button', { class: 'btn ghost sm', type: 'button', onclick: anArchOff }, 'Desligar e apagar'));
+  }
+  async function anArchOff() {
+    if (!await confirm('Arquivo de pedidos', 'Desligar o arquivo e apagar os meses guardados? A análise volta a ir só até 12 meses atrás. Dá para ligar de novo, mas os meses que já tiverem saído do Mercado Livre não voltam.', 'Desligar e apagar', true)) return;
+    try { await api('/api/analytics/archive', { method: 'POST', body: { delete: true, off: true } }); toast('Arquivo de pedidos desligado e apagado', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    anArchLoad();
+  }
+  async function anArchSet(on) {
+    try { await api('/api/analytics/archive', { method: 'POST', body: { on } }); toast(on ? 'Arquivo de pedidos ligado' : 'Arquivo de pedidos desligado', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    anArchLoad();
+  }
   function anPeriod() {
     const today = brDayOf(Date.now());
     const r = state.an.range;
@@ -8169,7 +8572,7 @@
       prevFrom = addDays(from, -1).slice(0, 8) + '01';
       prevTo = r === 'lastmonth' ? addDays(from, -1) : [addDays(prevFrom, days - 1), addDays(from, -1)].sort()[0];
     }
-    const minDay = addDays(today, -AN_MAX_BACK);
+    const minDay = anMinDay();
     return { from, to, days, prevFrom, prevTo, minDay, tooOld: from < minDay, cmpOk: prevFrom >= minDay };
   }
 
@@ -8182,7 +8585,7 @@
   // Busca em janelas de até 31 dias; uma janela com mais de 1.000 pedidos é
   // dividida ao meio (buscas muito longas por página podem ser cortadas pelo ML).
   async function anFetchOrders(from, to, label) {
-    const out = [];
+    const out = [], missing = new Set();
     const windows = splitRange(from, to);
     while (windows.length) {
       const [a, b] = windows.shift();
@@ -8201,13 +8604,15 @@
           break;
         }
         out.push(...(r.orders || []));
+        for (const m of r.missing || []) missing.add(m);
         anStatus(`${label}: ${intf(out.length)} pedido(s)…`);
         if (r.next_offset == null) break;
         offset = r.next_offset;
         if (out.length >= 10000) return { orders: anDedupe(out), partial: 'limite de 10.000 pedidos por análise' };
       }
     }
-    return { orders: anDedupe(out), partial: '' };
+    // months older than 12 months that the archive doesn't have (it started later, or was off)
+    return { orders: anDedupe(out), partial: missing.size ? `sem pedidos guardados de ${[...missing].sort().map(monthPt).join(', ')} (o arquivo de pedidos não tem esses meses)` : '' };
   }
   // the same order never counts twice (paging can overlap if new orders arrive mid-search)
   function anDedupe(list) {
@@ -8457,7 +8862,13 @@
     if (state.an.busy) { state.an.pending = force || state.an.pending === 'force' ? 'force' : 'normal'; return; }
     const per = anPeriod();
     if (!per || per.from > per.to) { toast('Escolha um período válido', 'warn'); return; }
-    if (per.tooOld) { toast(`A análise cobre até 12 meses para trás (a partir de ${fmtDay(per.minDay)})`, 'warn', 6000); return; }
+    if (per.tooOld) {
+      const a = state.an.arch;
+      toast(a?.on && a.months?.length
+        ? `Dá para analisar a partir de ${fmtDay(per.minDay)}: os últimos 12 meses vêm do Mercado Livre e os mais antigos do arquivo de pedidos, que começa em ${monthPt(a.months[0])}.`
+        : `O Mercado Livre só entrega os pedidos dos últimos 12 meses (a partir de ${fmtDay(per.minDay)}).${a?.on ? ' O sistema está guardando cada mês fechado: com o tempo, a análise vai além disso.' : ''}`, 'warn', 9000);
+      return;
+    }
     if (per.days > 366) { toast('Período máximo: 1 ano', 'warn'); return; }
     per.range = state.an.range;
     state.an.busy = true;
@@ -8537,6 +8948,7 @@
   function initStats() {
     renderStats();
     anSyncFilterUI();
+    anArchLoad();
     if (!state.an.cur) {
       const last = anRestore();
       anSyncFilterUI();
@@ -8601,7 +9013,7 @@
       if (state.an.range === 'custom') {
         // escolhe as duas datas e clica em "Aplicar"
         const today = brDayOf(Date.now());
-        for (const id of ['an-from', 'an-to']) { const i = $(id); if (i) { i.max = today; i.min = addDays(today, -AN_MAX_BACK); } }
+        for (const id of ['an-from', 'an-to']) { const i = $(id); if (i) { i.max = today; i.min = anMinDay(); } }
         if ($('an-from') && !$('an-from').value) $('an-from').value = addDays(today, -29);
         if ($('an-to') && !$('an-to').value) $('an-to').value = today;
         $('an-from')?.focus();
@@ -8723,7 +9135,7 @@
     const per = state.an.per, cmp = state.an.cmp || {};
     const why = state.an.uf || state.an.region ? ' A comparação com o período anterior só aparece sem filtro de região.'
       : cmp.why ? ' ' + cmp.why
-      : !per.cmpOk && $('an-compare')?.checked ? ' Sem comparação: o período anterior passaria de 12 meses atrás.' : '';
+      : !per.cmpOk && $('an-compare')?.checked ? ` Sem comparação: o período anterior começaria antes de ${fmtDay(per.minDay)}, o dia mais antigo disponível.` : '';
     const cmpTxt = P ? `▲▼ = comparação com ${fmtDay(per.prevFrom)}–${fmtDay(per.prevTo)}${cmp.cutAt ? `, com o último dia contado só até as ${brDateTime(cmp.cutAt).slice(11)} (o mesmo horário de hoje)` : ''}. ` : '';
     if (note) note.textContent = cmpTxt + (ruled ? 'Líquido = faturamento − tarifas do ML; não inclui impostos.' : 'Líquido = bruto − tarifas do ML − estornos; não inclui impostos.') + why;
     // what the revenue rules left out, so the number can always be checked
